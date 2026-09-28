@@ -1,0 +1,162 @@
+# ============================================================
+#  ЕДИНСТВЕННЫЙ ФАЙЛ НАСТРОЕК БОТА
+#  Правится без кода: окно работы, источники, стоп-слова и т.д.
+#  Ключи — НЕ здесь, а в файле .env (рядом с run.sh)
+# ============================================================
+
+spring:
+  application:
+    name: newsbot
+  datasource:
+    url: jdbc:sqlite:./data/newsbot.db
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 1        # SQLite любит одно соединение
+  jpa:
+    hibernate:
+      ddl-auto: none              # схему создаёт schema.sql
+    open-in-view: false
+    database-platform: org.hibernate.community.dialect.SQLiteDialect
+  sql:
+    init:
+      mode: always                # schema.sql с CREATE TABLE IF NOT EXISTS
+
+app:
+  # Таймзона для окна работы и планировщика
+  timezone: Europe/Moscow
+
+  # Ваш канал (без @)
+  channel-username: WhatTrumpTalking
+
+  # Ваш chat_id для черновиков
+  editor-chat-id: ${EDITOR_CHAT_ID:1099856732}
+
+  # admin = бот публикует по кнопке; manual = присылает в личку, публикуете сами
+  publish-mode: admin
+
+  # Планировщик (cron): циклы каждые 30 мин внутри окна 14:00-16:00, Пн-Пт
+  cycle-cron: "0 0/30 14-15 * * MON-FRI"
+  digest-cron: "0 0 18 * * SUN"
+  backup-cron: "0 0 4 * * *"
+
+  window:
+    days: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY]
+    start: "14:00"
+    end: "16:00"
+    posts-per-cycle: 3
+
+  # ------------------------------------------------------------------
+  # ИСТОЧНИКИ. weight — вес источника при ранжировании (0.0–1.0)
+  # lang: en — DeepSeek переведёт и перепишет сразу по-русски
+  # Если RSS не отвечает — откройте url в браузере и поправьте строку
+  # ------------------------------------------------------------------
+  sources:
+    - { type: rss,      name: РИА,        url: "https://ria.ru/export/rss2/archive/index.xml",          weight: 1.0, lang: ru }
+    - { type: rss,      name: РБК,        url: "https://rssexport.rbc.ru/rbcnews/news/30/full.rss",     weight: 1.0, lang: ru }
+    - { type: rss,      name: Газета.ру,  url: "https://www.gazeta.ru/export/rss/first.xml",            weight: 1.0, lang: ru }
+    - { type: rss,      name: Lenta,      url: "https://lenta.ru/rss/news",                             weight: 1.0, lang: ru }
+    - { type: rss,      name: NYT World,  url: "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", weight: 0.9, lang: en }
+    - { type: rss,      name: CNN World,  url: "http://rss.cnn.com/rss/edition_world.rss",              weight: 0.9, lang: en }
+    - { type: rss,      name: Fox News,   url: "https://feeds.foxnews.com/foxnews/world",               weight: 0.9, lang: en }
+    # Axios: стабильного RSS нет — добавим парсингом страниц позже
+    - { type: telegram, name: Новости-эфир, url: "novosti_efir", weight: 0.8, lang: ru }
+    - { type: telegram, name: Bankrollo,    url: "bankrollo",    weight: 0.8, lang: ru }
+    - { type: telegram, name: РИА Новости,  url: "rian_ru",      weight: 1.0, lang: ru }
+    - { type: telegram, name: Roflpuls,     url: "roflpuls",     weight: 0.8, lang: ru }
+    - { type: telegram, name: cbrstocks,    url: "cbrstocks",    weight: 0.8, lang: ru }
+    # «Full-Time Trading» — добавить, когда узнаем точный @username канала
+
+  # ------------------------------------------------------------------
+  # ЖЁЛЗНОЕ ПРАВИЛО: новости с этими словами НЕ проходят никогда.
+  # Список можно расширять/сужать (проверяется по заголовку и тексту)
+  # ------------------------------------------------------------------
+  war-keywords:
+    - война
+    - войн
+    - военн
+    - военкор
+    - спецопераци
+    - обстрел
+    - ракет
+    - бпла
+    - дрон
+    - украин
+    - киев
+    - харьков
+    - донецк
+    - луганск
+    - запорожь
+    - херсон
+    - фронт
+    - арми
+    - минобороны
+    - генштаб
+    - боевик
+    - боев
+    - погиб
+    - жертв
+    - теракт
+    - взрыв
+    - снаряд
+    - артиллер
+    - ядерн
+    - мобилизац
+    - пленных
+    - пленный
+    - эвакуац
+    - war
+    - military
+    - missile
+    - drone
+    - strike
+    - troops
+    - ukraine
+    - kyiv
+    - ceasefire
+    - offensive
+    - airstrike
+    - bomb
+    - killed
+    - nuclear
+
+  # Порог смыслового дедупа (эмбеддинги). Серая зона — LLM-сверка по заголовкам
+  dedup:
+    embeddings: false           # true — после установки Ollama + bge-m3
+    dup-threshold: 0.88
+    gray-low: 0.80
+    gray-high: 0.88
+    window-days: 7
+
+  # Бэкапы: VACUUM INTO, хранить последние N копий
+  backup:
+    dir: ./backups
+    keep: 14
+
+  # Минимальный интервал между алертами (анти-спам)
+  alert-min-interval-minutes: 30
+
+  # Паспорт канала — вставляется в промпт рерайта
+  passport: |
+    Название: «О чём говорит Трамп?» (@WhatTrumpTalking)
+    Тематика: экономика и инвестиции, политика США и России, курьёзы. «Новости и юмор»
+    Tone of voice: факты телеграфом; ирония — подбором новостей и эмодзи, без авторских комментариев
+    Длина: 200–500 знаков; первое предложение — заголовок-факт
+    Эмодзи: 1–2 на пост; ирония уместна
+    СТОП: любые новости о войне и военных действиях — не писать
+
+bot:
+  # Встанет из .env; пока пусто — бот выключен, черновики печатаются в консоль
+  token: ${BOT_TOKEN:}
+
+deepseek:
+  api-key: ${DEEPSEEK_API_KEY:}
+  base-url: https://api.deepseek.com
+  model: deepseek-chat
+
+ollama:
+  base-url: http://localhost:11434
+  embedding-model: bge-m3
+
+logging:
+  level:
+    root: INFO
