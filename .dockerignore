@@ -1,0 +1,11 @@
+target/
+data/
+backups/
+images_store/
+tools_images/
+style_study/
+tutor/
+tools/
+*.log
+.env
+.git/

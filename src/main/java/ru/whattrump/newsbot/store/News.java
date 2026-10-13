@@ -11,8 +11,8 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
-
 /** Свежая новость из источника (до рерайта) */
+
 @Entity
 @Table(name = "news")
 @Getter

@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.whattrump.newsbot.config.AppProperties;
+import ru.whattrump.newsbot.config.BotProxy;
 
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -59,11 +60,14 @@ public class TelegramSourceReader {
     private Document fetchWithRetry(String url, String username, int page) {
         for (int attempt = 1; attempt <= 3; attempt++) {
             try {
-                return Jsoup.connect(url)
+                var conn = Jsoup.connect(url)
                         .userAgent(UA)
                         .referrer("https://t.me/")
-                        .timeout(20000)
-                        .get();
+                        .timeout(20000);
+                if (BotProxy.enabled()) {
+                    conn.proxy(BotProxy.get());
+                }
+                return conn.get();
             } catch (Exception e) {
                 log.warn("TG «{}» страница {}: попытка {}/3 не удалась: {}",
                         username, page, attempt, e.getMessage());

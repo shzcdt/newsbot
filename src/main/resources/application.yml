@@ -5,6 +5,8 @@
 # ============================================================
 
 spring:
+  main:
+    web-application-type: none  # боту не нужен веб-сервер — нет и конфликтов портов
   application:
     name: newsbot
   datasource:
@@ -34,6 +36,10 @@ app:
   # admin = бот публикует по кнопке; manual = присылает в личку, публикуете сами
   publish-mode: admin
 
+  # 🔒 ГЛАВНЫЙ ПРЕДОХРАНИТЕЛЬ: false = в канал не уходит НИЧЕГО, даже по кнопке.
+  # Включить публикацию: поставить true и перезапустить
+  publish-enabled: false
+
   # Планировщик (cron): циклы каждые 30 мин внутри окна 14:00-16:00, Пн-Пт
   cycle-cron: "0 0/30 14-15 * * MON-FRI"
   digest-cron: "0 0 18 * * SUN"
@@ -51,13 +57,13 @@ app:
   # Если RSS не отвечает — откройте url в браузере и поправьте строку
   # ------------------------------------------------------------------
   sources:
-    - { type: rss,      name: РИА,        url: "https://ria.ru/export/rss2/archive/index.xml",          weight: 1.0, lang: ru }
-    - { type: rss,      name: РБК,        url: "https://rssexport.rbc.ru/rbcnews/news/30/full.rss",     weight: 1.0, lang: ru }
-    - { type: rss,      name: Газета.ру,  url: "https://www.gazeta.ru/export/rss/first.xml",            weight: 1.0, lang: ru }
-    - { type: rss,      name: Lenta,      url: "https://lenta.ru/rss/news",                             weight: 1.0, lang: ru }
-    - { type: rss,      name: NYT World,  url: "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", weight: 0.9, lang: en }
-    - { type: rss,      name: CNN World,  url: "http://rss.cnn.com/rss/edition_world.rss",              weight: 0.9, lang: en }
-    - { type: rss,      name: Fox News,   url: "https://feeds.foxnews.com/foxnews/world",               weight: 0.9, lang: en }
+    - { type: rss,      name: РИА,        url: "https://ria.ru/export/rss2/archive/index.xml",          weight: 0.6, lang: ru }
+    - { type: rss,      name: РБК,        url: "https://rssexport.rbc.ru/rbcnews/news/30/full.rss",     weight: 0.6, lang: ru }
+    - { type: rss,      name: Газета.ру,  url: "https://www.gazeta.ru/export/rss/first.xml",            weight: 0.7, lang: ru }
+    - { type: rss,      name: Lenta,      url: "https://lenta.ru/rss/news",                             weight: 0.8, lang: ru }
+    - { type: rss,      name: NYT World,  url: "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", weight: 2.0, lang: en }
+    - { type: rss,      name: CNN World,  url: "http://rss.cnn.com/rss/edition_world.rss",              weight: 2.0, lang: en }
+    - { type: rss,      name: Fox News,   url: "https://feeds.foxnews.com/foxnews/world",               weight: 2.0, lang: en }
     # Axios: стабильного RSS нет — добавим парсингом страниц позже
     - { type: telegram, name: Новости-эфир, url: "novosti_efir", weight: 0.8, lang: ru }
     - { type: telegram, name: Bankrollo,    url: "bankrollo",    weight: 0.8, lang: ru }
@@ -139,13 +145,10 @@ app:
   passport: |
     Название: «О чём говорит Трамп?» (@WhatTrumpTalking)
     Тематика: экономика и инвестиции, политика США и России, курьёзы. «Новости и юмор»
-    Tone of voice: факты телеграфом; ирония — подбором новостей и эмодзи, без авторских комментариев
+    Tone of voice: факты телеграфом; ирония — подбором новостей, без авторских комментариев
     Длина: 200–500 знаков; первое предложение — заголовок-факт
-    Эмодзи: 1–2 на пост; ирония уместна
-    СТОП: любые новости о войне и военных действиях — не писать
-
+    СТОП: любые новости о войне и военных действиях — не писать.
 bot:
-  # Встанет из .env; пока пусто — бот выключен, черновики печатаются в консоль
   token: ${BOT_TOKEN:}
 
 deepseek:

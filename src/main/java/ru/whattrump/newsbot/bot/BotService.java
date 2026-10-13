@@ -7,25 +7,25 @@ import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.KeyboardButton;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardMarkup;
-import com.pengrad.telegrambot.request.AnswerCallbackQuery;
-import com.pengrad.telegrambot.request.BaseRequest;
-import com.pengrad.telegrambot.request.EditMessageReplyMarkup;
-import com.pengrad.telegrambot.request.SendMessage;
-import com.pengrad.telegrambot.request.SendPhoto;
+import com.pengrad.telegrambot.request.*;
 import com.pengrad.telegrambot.response.BaseResponse;
 import com.pengrad.telegrambot.response.SendResponse;
-import jakarta.annotation.PostConstruct;
+import okhttp3.OkHttpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ru.whattrump.newsbot.config.AppProperties;
+import ru.whattrump.newsbot.config.BotProxy;
 import ru.whattrump.newsbot.pipeline.CycleService;
 import ru.whattrump.newsbot.store.Draft;
 import ru.whattrump.newsbot.store.DraftRepository;
 import ru.whattrump.newsbot.store.News;
 import ru.whattrump.newsbot.store.NewsRepository;
+
+import java.util.concurrent.TimeUnit;
 
 /**
  * Telegram-бот: черновики редактору с кнопками «Опубликовать / Отклонить».
@@ -42,7 +42,9 @@ public class BotService {
     private final NewsRepository newsRepo;
     private final Publisher publisher;
     private final CycleService cycle;
-    private TelegramBot bot;
+    private final String token;
+    private volatile TelegramBot bot;
+    private volatile boolean running;
 
     public BotService(AppProperties props,
                       @Value("${bot.token:}") String token,
@@ -55,29 +57,65 @@ public class BotService {
         this.newsRepo = newsRepo;
         this.publisher = publisher;
         this.cycle = cycle;
+        this.token = token;
         if (token == null || token.isBlank()) {
             log.warn("BOT_TOKEN пуст — бот выключен: черновики будут печататься в консоль");
             return;
         }
-        this.bot = new TelegramBot(token);
-        bot.setUpdatesListener(updates -> {
-            for (var u : updates) {
-                if (u.callbackQuery() != null) {
-                    handleCallback(u.callbackQuery());
-                } else if (u.message() != null && u.message().text() != null
-                        && u.message().chat() != null
-                        && u.message().chat().id() == props.editorChatId()) {
-                    handleEditorMessage(u.message().text().strip());
-                }
+        tryInit();
+    }
+
+    /** Если старт не удался (сеть моргнула) — пробуем каждую минуту, приложение не падает */
+    @Scheduled(fixedDelay = 60_000)
+    public void ensureRunning() {
+        tryInit();
+    }
+
+    private synchronized void tryInit() {
+        if (running) {
+            return;
+        }
+        if (token == null || token.isBlank()) {
+            return;
+        }
+        try {
+            TelegramBot.Builder builder = new TelegramBot.Builder(token);
+            if (BotProxy.enabled()) {
+                builder.okHttpClient(new OkHttpClient.Builder()
+                        .proxy(BotProxy.get())
+                        .connectTimeout(25, TimeUnit.SECONDS)
+                        .readTimeout(100, TimeUnit.SECONDS) // long polling висит до ~50 c
+                        .build());
             }
-            return UpdatesListener.CONFIRMED_UPDATES_ALL;
-        });
-        log.info("Бот запущен (long polling)");
-        sendMenu("👋 Бот на связи. Жмите «🆕 Новый пост» — пришлю свежий черновик в любое время.");
+            TelegramBot b = builder.build();
+            b.setUpdatesListener(updates -> {
+                for (var u : updates) {
+                    if (u.callbackQuery() != null) {
+                        handleCallback(u.callbackQuery());
+                    } else if (u.message() != null && u.message().text() != null
+                            && u.message().chat() != null
+                            && u.message().chat().id() == props.editorChatId()) {
+                        handleEditorMessage(u.message().text().strip());
+                    }
+                }
+                return UpdatesListener.CONFIRMED_UPDATES_ALL;
+            });
+            bot = b;
+            running = true;
+            log.info("Бот запущен (long polling)");
+            try {
+                sendMenu("👋 Бот на связи. Жмите «🆕 Новый пост» — пришлю свежий черновик в любое время.");
+            } catch (Exception e) {
+                log.warn("Приветствие не доставлено (сеть): {}", e.getMessage());
+            }
+        } catch (Exception e) {
+            log.warn("Старт бота не удался — повторю через минуту: {}", e.getMessage());
+            bot = null;
+        }
     }
 
     public boolean enabled() {
-        return bot != null;
+        return running && bot != null;
     }
 
     public <T extends BaseRequest<T, R>, R extends BaseResponse> R execute(BaseRequest<T, R> req) {
@@ -98,10 +136,7 @@ public class BotService {
             return;
         }
         boolean manual = "manual".equalsIgnoreCase(props.publishMode());
-        InlineKeyboardMarkup kb = manual ? null : new InlineKeyboardMarkup(
-                new InlineKeyboardButton("✅ Опубликовать").callbackData("pub:" + d.getId()),
-                new InlineKeyboardButton("🗑 Отклонить").callbackData("rej:" + d.getId()),
-                new InlineKeyboardButton("➕ Ещё").callbackData("more:" + d.getId()));
+        InlineKeyboardMarkup kb = manual ? null : draftKeyboard(d);
 
         SendResponse resp = sendWithOptionalPhoto(props.editorChatId(), d.getImageUrl(), text, kb);
 
@@ -122,6 +157,13 @@ public class BotService {
             log.warn("Черновик #{} не отправлен: {}", d.getId(),
                     resp == null ? "нет ответа Telegram" : resp.description());
         }
+    }
+
+    private InlineKeyboardMarkup draftKeyboard(Draft d) {
+        return new InlineKeyboardMarkup(
+                new InlineKeyboardButton("✅ Опубликовать").callbackData("pub:" + d.getId()),
+                new InlineKeyboardButton("🗑 Отклонить").callbackData("rej:" + d.getId()),
+                new InlineKeyboardButton("➕ Ещё").callbackData("more:" + d.getId()));
     }
 
     private SendResponse sendWithOptionalPhoto(long chatId, String imageUrl, String text, InlineKeyboardMarkup kb) {
@@ -173,7 +215,15 @@ public class BotService {
                 return;
             }
             if (data.startsWith("pub:")) {
+                // Двухшаговое подтверждение: случайный тап в канал не публикует
+                InlineKeyboardMarkup confirm = new InlineKeyboardMarkup(
+                        new InlineKeyboardButton("❗️ Да, в канал").callbackData("pubok:" + d.getId()),
+                        new InlineKeyboardButton("↩️ Отмена").callbackData("cancel:" + d.getId()));
+                execute(new EditMessageReplyMarkup(chatId, cq.message().messageId()).replyMarkup(confirm));
+            } else if (data.startsWith("pubok:")) {
                 publisher.publish(d);
+            } else if (data.startsWith("cancel:")) {
+                execute(new EditMessageReplyMarkup(chatId, cq.message().messageId()).replyMarkup(draftKeyboard(d)));
             } else if (data.startsWith("rej:")) {
                 d.setStatus("rejected");
                 draftRepo.save(d);

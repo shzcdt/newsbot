@@ -42,6 +42,35 @@ CREATE TABLE IF NOT EXISTS seen_hashes (
     first_seen_at  TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_news_status    ON news(status);
-CREATE INDEX IF NOT EXISTS idx_news_published ON news(published_at);
-CREATE INDEX IF NOT EXISTS idx_own_published  ON own_posts(published_at);
+-- ── Фаза 2: БД картинок ──────────────────────────────────────
+CREATE TABLE IF NOT EXISTS images (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_path     TEXT UNIQUE,
+    source_url    TEXT,
+    source_name   TEXT,
+    license       TEXT,
+    width         INTEGER,
+    height        INTEGER,
+    bytes         INTEGER,
+    phash         TEXT,
+    description   TEXT,
+    nsfw          INTEGER DEFAULT 0,
+    status        TEXT DEFAULT 'untagged',  -- untagged | tagged | review | approved | rejected
+    reviewed_by   TEXT,                     -- '' = только модель, 'ai-agent' = проверено ИИ-помощником
+    times_used    INTEGER DEFAULT 0,
+    last_used_at  TEXT,
+    added_at      TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS image_tags (
+    image_id INTEGER REFERENCES images(id),
+    tag      TEXT,
+    PRIMARY KEY (image_id, tag)
+);
+
+CREATE INDEX IF NOT EXISTS idx_news_status     ON news(status);
+CREATE INDEX IF NOT EXISTS idx_news_published  ON news(published_at);
+CREATE INDEX IF NOT EXISTS idx_own_published   ON own_posts(published_at);
+CREATE INDEX IF NOT EXISTS idx_images_status   ON images(status);
+CREATE INDEX IF NOT EXISTS idx_images_phash    ON images(phash);
+CREATE INDEX IF NOT EXISTS idx_image_tags_tag  ON image_tags(tag);

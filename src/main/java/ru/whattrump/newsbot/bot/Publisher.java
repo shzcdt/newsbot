@@ -7,6 +7,7 @@ import com.pengrad.telegrambot.request.SendPhoto;
 import com.pengrad.telegrambot.response.SendResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import ru.whattrump.newsbot.config.AppProperties;
 import ru.whattrump.newsbot.llm.EmbeddingClient;
@@ -34,18 +35,29 @@ public class Publisher {
     private final NewsRepository newsRepo;
     private final OwnPostRepository ownRepo;
     private final EmbeddingClient embeddings;
+    private final boolean publishEnabled;
 
     public Publisher(AppProperties props, BotService bot, DraftRepository draftRepo,
-                     NewsRepository newsRepo, OwnPostRepository ownRepo, EmbeddingClient embeddings) {
+                     NewsRepository newsRepo, OwnPostRepository ownRepo, EmbeddingClient embeddings,
+                     @Value("${app.publish-enabled:false}") boolean publishEnabled) {
         this.props = props;
         this.bot = bot;
         this.draftRepo = draftRepo;
         this.newsRepo = newsRepo;
         this.ownRepo = ownRepo;
         this.embeddings = embeddings;
+        this.publishEnabled = publishEnabled;
     }
 
     public void publish(Draft d) {
+        // 🔒 Предохранитель: пока app.publish-enabled=false, в канал не уходит НИЧЕГО
+        if (!publishEnabled) {
+            log.warn("ПУБЛИКАЦИЯ ЗАБЛОКИРОВАНА (publish-enabled=false), черновик #{} не отправлен", d.getId());
+            bot.execute(new SendMessage(String.valueOf(props.editorChatId()),
+                    "🚫 Публикация в канал сейчас заблокирована настройками (publish-enabled=false). "
+                            + "Черновик остался в личке без изменений."));
+            return;
+        }
         if (!bot.enabled()) {
             log.warn("Бот выключен — публикация невозможна (черновик #{})", d.getId());
             return;

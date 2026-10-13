@@ -73,7 +73,9 @@ public class CycleService {
 
             List<DedupService.Candidate> passed = dedup.filter(candidates);
             List<DedupService.Candidate> ranked = passed.stream()
-                    .sorted(Comparator.comparingDouble((DedupService.Candidate c) -> score(c.news())).reversed())
+                    .sorted(Comparator
+                            .comparing((DedupService.Candidate c) -> isEnglish(c.news()) ? 0 : 1)
+                            .thenComparing(c -> score(c.news()), Comparator.reverseOrder()))
                     .limit(props.window().postsPerCycle())
                     .toList();
 
@@ -123,13 +125,20 @@ public class CycleService {
     }
 
     /** Кнопки «Ещё»/«Новый пост»/повтор после «Отклонить»: следующая лучшая новость — черновиком.
-     *  Работает в любое время (по запросу окно не проверяется). Сначала ищем за 3 часа, затем за сутки. */
+     *  Работает в любое время (по запросу окно не проверяется). Приоритет: американские (lang: en),
+     *  затем лучшие по score. Сначала ищем за 3 часа, затем за сутки. */
     public void sendNextDraft() {
         try {
             for (int hours : new int[]{3, 24}) {
                 List<DedupService.Candidate> passed = dedup.filter(candidatesWithinHours(hours));
+                // сначала лучшая американская (lang: en), при её отсутствии — любая лучшая
                 Optional<DedupService.Candidate> best = passed.stream()
+                        .filter(c -> isEnglish(c.news()))
                         .max(Comparator.comparingDouble(c -> score(c.news())));
+                if (best.isEmpty()) {
+                    best = passed.stream()
+                            .max(Comparator.comparingDouble(c -> score(c.news())));
+                }
                 if (best.isPresent()) {
                     if (processCandidate(best.get())) {
                         return;
@@ -167,5 +176,17 @@ public class CycleService {
                 .findFirst()
                 .map(s -> "rss".equalsIgnoreCase(s.type()))
                 .orElse(true);
+    }
+
+    /** Американские источники в конфиге помечены lang: en (NYT, CNN, Fox) — они получают приоритет очереди */
+    private boolean isEnglish(News n) {
+        if (props.sources() == null) {
+            return false;
+        }
+        return props.sources().stream()
+                .filter(s -> s.name() != null && s.name().equals(n.getSource()))
+                .findFirst()
+                .map(s -> "en".equalsIgnoreCase(s.lang()))
+                .orElse(false);
     }
 }
