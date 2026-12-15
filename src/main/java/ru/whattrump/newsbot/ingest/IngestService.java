@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import ru.whattrump.newsbot.config.AppProperties;
+import ru.whattrump.newsbot.ops.RuntimeSettings;
 import ru.whattrump.newsbot.source.RssSourceReader;
 import ru.whattrump.newsbot.source.SourceItem;
 import ru.whattrump.newsbot.source.TelegramSourceReader;
@@ -18,7 +19,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 
-/** Сбор из всех источников → фильтр войны → дедуп по хэшу → запись в БД */
+/** Сбор из всех источников → фильтр войны/рекламы → дедуп по хэшу → запись в БД */
 @Service
 public class IngestService {
 
@@ -33,10 +34,11 @@ public class IngestService {
     private final NewsRepository newsRepo;
     private final SeenHashRepository seenRepo;
     private final ru.whattrump.newsbot.llm.EmbeddingClient embeddings;
+    private final RuntimeSettings runtime;
 
     public IngestService(AppProperties props, RssSourceReader rss, TelegramSourceReader tg,
                          TopicFilter topicFilter, NewsRepository newsRepo, SeenHashRepository seenRepo,
-                         ru.whattrump.newsbot.llm.EmbeddingClient embeddings) {
+                         ru.whattrump.newsbot.llm.EmbeddingClient embeddings, RuntimeSettings runtime) {
         this.props = props;
         this.rss = rss;
         this.tg = tg;
@@ -44,12 +46,18 @@ public class IngestService {
         this.newsRepo = newsRepo;
         this.seenRepo = seenRepo;
         this.embeddings = embeddings;
+        this.runtime = runtime;
     }
 
     public IngestStats ingest() {
         int added = 0, blocked = 0, dup = 0;
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        List<String> disabled = runtime.disabledSources();
         for (AppProperties.Source src : props.sources()) {
+            if (disabled.contains(src.name())) {
+                log.info("Источник «{}» отключён в панели — пропускаю", src.name());
+                continue;
+            }
             List<SourceItem> items = "telegram".equalsIgnoreCase(src.type())
                     ? tg.read(src)
                     : rss.read(src);

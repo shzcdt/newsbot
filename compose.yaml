@@ -1,0 +1,25 @@
+services:
+  newsbot:
+    build:
+      context: .
+      args:
+        PROXY: http://172.17.0.1:10809
+    image: newsbot:local
+    container_name: newsbot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # дашборд слушает внутри контейнера; наружу — только 127.0.0.1:18080
+      SERVER_ADDRESS: 0.0.0.0
+      # прокси хоста (172.17.0.1 = хост из сети docker): JVM-флаги для Java,
+      # HTTP(S)_PROXY — для дочерних процессов (yt-dlp)
+      JAVA_OPTS: "-Dhttp.proxyHost=172.17.0.1 -Dhttp.proxyPort=10809 -Dhttps.proxyHost=172.17.0.1 -Dhttps.proxyPort=10809 -Dhttp.nonProxyHosts=localhost|127.*"
+      HTTP_PROXY: "http://172.17.0.1:10809"
+      HTTPS_PROXY: "http://172.17.0.1:10809"
+      NO_PROXY: "localhost,127.0.0.1"
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./data:/app/data
+      - ./backups:/app/backups
+    mem_limit: 1g

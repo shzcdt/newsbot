@@ -19,15 +19,19 @@ public record AppProperties(
         long editorChatId,
         String publishMode,
         String cycleCron,
+        String ingestCron,
         String digestCron,
         String backupCron,
         Window window,
         List<Source> sources,
         Dedup dedup,
         List<String> warKeywords,
+        List<String> adKeywords,
         String passport,
         Backup backup,
-        int alertMinIntervalMinutes
+        int alertMinIntervalMinutes,
+        Video video,
+        int digestTopN
 ) {
 
     public record Window(Set<DayOfWeek> days, LocalTime start, LocalTime end, int postsPerCycle) {}
@@ -37,6 +41,10 @@ public record AppProperties(
     public record Dedup(boolean embeddings, double dupThreshold, double grayLow, double grayHigh, int windowDays) {}
 
     public record Backup(String dir, int keep) {}
+
+    /** Мем-видео к посту (yt-dlp / YouTube). ytdlpPath пуст = автодетект (tools/yt-dlp.exe | yt-dlp) */
+    public record Video(boolean enabled, int minDurationSec, int maxDurationSec,
+                        long minViews, int maxFileMb, String dir, String ytdlpPath) {}
 
     /** Рабочее окно: день входит в список И время в диапазоне [start, end) */
     public boolean inWindow(ZonedDateTime now) {

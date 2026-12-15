@@ -3,13 +3,13 @@ package ru.whattrump.newsbot.llm;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import ru.whattrump.newsbot.config.AppProperties;
 import ru.whattrump.newsbot.ops.AlertService;
+import ru.whattrump.newsbot.ops.RuntimeSettings;
 import ru.whattrump.newsbot.store.News;
 
 import java.util.List;
 
-/** Рерайт новости в стиле канала (DeepSeek) */
+/** Рерайт новости в стиле канала (DeepSeek). Паспорт канала: панель > application.yml */
 @Service
 public class RewriteService {
 
@@ -23,12 +23,12 @@ public class RewriteService {
     }
 
     private final DeepSeekClient llm;
-    private final AppProperties props;
+    private final RuntimeSettings runtime;
     private final AlertService alerts;
 
-    public RewriteService(DeepSeekClient llm, AppProperties props, AlertService alerts) {
+    public RewriteService(DeepSeekClient llm, RuntimeSettings runtime, AlertService alerts) {
         this.llm = llm;
-        this.props = props;
+        this.runtime = runtime;
         this.alerts = alerts;
     }
 
@@ -112,7 +112,7 @@ public class RewriteService {
                 Текст: %s
 
                 ВЫДАЙ ТОЛЬКО ГОТОВЫЙ ТЕКСТ ПОСТА (или DUPLICATE).""".formatted(
-                SIGNATURE, props.passport() == null ? "" : props.passport().strip(),
+                SIGNATURE, runtime.passport() == null ? "" : runtime.passport().strip(),
                 sim, n.getTitle() == null ? "" : n.getTitle(), srcText);
     }
 }

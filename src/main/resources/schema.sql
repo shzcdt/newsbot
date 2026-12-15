@@ -31,15 +31,23 @@ CREATE TABLE IF NOT EXISTS drafts (
     news_id             INTEGER,
     text                TEXT,
     image_url           TEXT,
+    video_path          TEXT,                      -- мем-видео к посту (локальный файл)
     status              TEXT DEFAULT 'new',   -- new | sent | published | rejected
     tg_message_id       INTEGER,
-    channel_message_id  INTEGER,
+    channel_message_id   INTEGER,
     created_at          TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS seen_hashes (
     hash           TEXT PRIMARY KEY,
     first_seen_at  TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Рантайм-настройки (пауза, оверраиды панели): name → value
+CREATE TABLE IF NOT EXISTS settings (
+    name         TEXT PRIMARY KEY,
+    value        TEXT,
+    updated_at   TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
 -- ── Фаза 2: БД картинок ──────────────────────────────────────
@@ -74,3 +82,9 @@ CREATE INDEX IF NOT EXISTS idx_own_published   ON own_posts(published_at);
 CREATE INDEX IF NOT EXISTS idx_images_status   ON images(status);
 CREATE INDEX IF NOT EXISTS idx_images_phash    ON images(phash);
 CREATE INDEX IF NOT EXISTS idx_image_tags_tag  ON image_tags(tag);
+
+CREATE TABLE IF NOT EXISTS settings (
+    name        TEXT PRIMARY KEY,
+    value       TEXT,
+    updated_at  TEXT
+);

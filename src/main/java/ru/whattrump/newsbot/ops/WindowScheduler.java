@@ -7,6 +7,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.whattrump.newsbot.bot.BotService;
 import ru.whattrump.newsbot.config.AppProperties;
+import ru.whattrump.newsbot.ingest.IngestService;
 import ru.whattrump.newsbot.pipeline.CycleService;
 import ru.whattrump.newsbot.pipeline.DigestService;
 import ru.whattrump.newsbot.store.Draft;
@@ -17,7 +18,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 
-/** Планировщик: циклы в рабочем окне, дайджест, вечерняя сводка */
+/** Планировщик: циклы в рабочем окне, часовой ингест (корм для дайджеста и дедупа), дайджест, сводка */
 @Component
 public class WindowScheduler {
 
@@ -26,14 +27,16 @@ public class WindowScheduler {
     private final AppProperties props;
     private final CycleService cycle;
     private final DigestService digest;
+    private final IngestService ingest;
     private final BotService bot;
     private final DraftRepository drafts;
 
     public WindowScheduler(AppProperties props, CycleService cycle, DigestService digest,
-                           BotService bot, DraftRepository drafts) {
+                           IngestService ingest, BotService bot, DraftRepository drafts) {
         this.props = props;
         this.cycle = cycle;
         this.digest = digest;
+        this.ingest = ingest;
         this.bot = bot;
         this.drafts = drafts;
     }
@@ -41,6 +44,16 @@ public class WindowScheduler {
     @Scheduled(cron = "${app.cycle-cron}", zone = "${app.timezone}")
     public void cycle() {
         cycle.runCycle(false);
+    }
+
+    /** Часовой ингест: набивает news всю неделю — дайджест и дедуп видят полную картину */
+    @Scheduled(cron = "${app.ingest-cron}", zone = "${app.timezone}")
+    public void ingest() {
+        try {
+            ingest.ingest();
+        } catch (Exception e) {
+            log.warn("Часовой ингест упал: {}", e.getMessage());
+        }
     }
 
     @Scheduled(cron = "${app.digest-cron}", zone = "${app.timezone}")

@@ -2,7 +2,11 @@ target/
 data/
 backups/
 .env
+local-extras/
+happ/
 tools/
 *.log
 .idea/
 *.iml
+.DS_Store
+__pycache__/

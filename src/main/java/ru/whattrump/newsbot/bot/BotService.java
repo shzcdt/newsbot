@@ -19,13 +19,22 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ru.whattrump.newsbot.config.AppProperties;
 import ru.whattrump.newsbot.config.BotProxy;
+import ru.whattrump.newsbot.ops.RuntimeSettings;
 import ru.whattrump.newsbot.pipeline.CycleService;
 import ru.whattrump.newsbot.store.Draft;
 import ru.whattrump.newsbot.store.DraftRepository;
 import ru.whattrump.newsbot.store.News;
 import ru.whattrump.newsbot.store.NewsRepository;
 
+import java.io.File;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Telegram-бот: черновики редактору с кнопками «Опубликовать / Отклонить».
@@ -42,21 +51,32 @@ public class BotService {
     private final NewsRepository newsRepo;
     private final Publisher publisher;
     private final CycleService cycle;
+    private final RuntimeSettings runtime;
     private final String token;
     private volatile TelegramBot bot;
     private volatile boolean running;
+
+    /** Ручной сбор по кнопке: отдельный поток, чтобы долгий цикл не блокировал кнопки бота */
+    private final ExecutorService researchPool = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "manual-research");
+        t.setDaemon(true);
+        return t;
+    });
+    private final AtomicBoolean researchRunning = new AtomicBoolean(false);
 
     public BotService(AppProperties props,
                       @Value("${bot.token:}") String token,
                       DraftRepository draftRepo,
                       NewsRepository newsRepo,
                       @Lazy Publisher publisher,
-                      @Lazy CycleService cycle) {
+                      @Lazy CycleService cycle,
+                      RuntimeSettings runtime) {
         this.props = props;
         this.draftRepo = draftRepo;
         this.newsRepo = newsRepo;
         this.publisher = publisher;
         this.cycle = cycle;
+        this.runtime = runtime;
         this.token = token;
         if (token == null || token.isBlank()) {
             log.warn("BOT_TOKEN пуст — бот выключен: черновики будут печататься в консоль");
@@ -104,7 +124,7 @@ public class BotService {
             running = true;
             log.info("Бот запущен (long polling)");
             try {
-                sendMenu("👋 Бот на связи. Жмите «🆕 Новый пост» — пришлю свежий черновик в любое время.");
+                sendMenu(MENU_TEXT);
             } catch (Exception e) {
                 log.warn("Приветствие не доставлено (сеть): {}", e.getMessage());
             }
@@ -122,23 +142,40 @@ public class BotService {
         return bot.execute(req);
     }
 
-    /** Отправить черновик редактору. Без бота — в консоль (статус не меняем, пост не теряется) */
+    /** Отправить черновик редактору. Без бота — в консоль (статус не меняем, пост не теряется).
+     *  News может быть null (дайджест-пост без конкретной новости). */
     public void sendDraft(Draft d, News n) {
         String sourceBlock = "";
         if (n != null && n.getSource() != null) {
             sourceBlock = "\n\n📎 Источник: " + n.getSource()
                     + (n.getUrl() == null ? "" : "\n" + n.getUrl());
         }
-        String text = d.getText() + sourceBlock + SIGNATURE;
+        String text = trimCaption(d.getText() + sourceBlock + SIGNATURE);
         if (!enabled()) {
-            log.info("\n========== ЧЕРНОВИК #{} (бот выключен) ==========\n{}\n[фото: {}]\n==================================================",
-                    d.getId(), text, d.getImageUrl() == null ? "нет" : d.getImageUrl());
+            log.info("\n========== ЧЕРНОВИК #{} (бот выключен) ==========\n{}\n[видео: {}] [фото: {}]\n==================================================",
+                    d.getId(), text, d.getVideoPath() == null ? "нет" : d.getVideoPath(),
+                    d.getImageUrl() == null ? "нет" : d.getImageUrl());
             return;
         }
-        boolean manual = "manual".equalsIgnoreCase(props.publishMode());
+        boolean manual = "manual".equalsIgnoreCase(runtime.publishMode());
         InlineKeyboardMarkup kb = manual ? null : draftKeyboard(d);
 
-        SendResponse resp = sendWithOptionalPhoto(props.editorChatId(), d.getImageUrl(), text, kb);
+        SendResponse resp = null;
+        if (d.getVideoPath() != null && new File(d.getVideoPath()).isFile()) {
+            SendVideo v = new SendVideo(props.editorChatId(), new File(d.getVideoPath()))
+                    .caption(text).supportsStreaming(true);
+            if (kb != null) {
+                v = v.replyMarkup(kb);
+            }
+            resp = bot.execute(v);
+            if (resp == null || !resp.isOk()) {
+                log.warn("Видео черновика #{} не принято Telegram ({}), отправляю без видео",
+                        d.getId(), resp == null ? "нет ответа" : resp.description());
+            }
+        }
+        if (resp == null || !resp.isOk()) {
+            resp = sendWithOptionalPhoto(props.editorChatId(), d.getImageUrl(), text, kb);
+        }
 
         // Telegram не смог скачать картинку из источника — шлём текстом
         if ((resp == null || !resp.isOk()) && d.getImageUrl() != null) {
@@ -151,12 +188,22 @@ public class BotService {
             d.setTgMessageId((long) resp.message().messageId());
             d.setStatus("sent");
             draftRepo.save(d);
-            n.setStatus("sent");
-            newsRepo.save(n);
+            if (n != null) {
+                n.setStatus("sent");
+                newsRepo.save(n);
+            }
         } else {
             log.warn("Черновик #{} не отправлен: {}", d.getId(),
                     resp == null ? "нет ответа Telegram" : resp.description());
         }
+    }
+
+    /** Лимит Telegram на подпись к видео/фото — 1024 знака */
+    private String trimCaption(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= 1024 ? s : s.substring(0, 1021) + "…";
     }
 
     private InlineKeyboardMarkup draftKeyboard(Draft d) {
@@ -181,21 +228,91 @@ public class BotService {
         return bot.execute(m);
     }
 
+    private static final String MENU_TEXT =
+            "👋 Бот на связи.\n🆕 Новый пост — черновик из уже собранного.\n🔍 Собрать новости — полный сбор по всем источникам.\n"
+                    + "Ещё: /status — сводка, /pause и /resume — пауза публикаций.";
+
     /** Реакция на обычные сообщения редактора: кнопка клавиатуры и команды */
     private void handleEditorMessage(String text) {
         switch (text) {
-            case "/start" -> sendMenu("👋 Бот на связи. Жмите «🆕 Новый пост» — пришлю свежий черновик в любое время.");
+            case "/start" -> sendMenu(MENU_TEXT);
             case "/newpost", "🆕 Новый пост" -> {
                 notifyEditor("🔎 Ищу свежую новость…");
                 cycle.sendNextDraft();
             }
+            case "/research", "🔍 Собрать новости" -> startResearch();
+            case "/pause" -> {
+                runtime.setPaused(true);
+                notifyEditor("⏸ Пауза: публикации остановлены, новости продолжают собираться. "
+                        + "Снять: /resume");
+            }
+            case "/resume" -> {
+                runtime.setPaused(false);
+                notifyEditor("▶️ Пауза снята — публикации работают.");
+            }
+            case "/status" -> notifyEditor(statusText());
             default -> { }
         }
+    }
+
+    /** Текст /status: компактная сводка состояния */
+    private String statusText() {
+        LocalDateTime from = LocalDate.now(ZoneId.of(props.timezone()))
+                .atStartOfDay(ZoneId.of(props.timezone())).toInstant()
+                .atOffset(ZoneOffset.UTC).toLocalDateTime();
+        long published = draftRepo.findByStatus("published").stream()
+                .filter(d -> d.getCreatedAt() != null && d.getCreatedAt().isAfter(from)).count();
+        long rejected = draftRepo.findByStatus("rejected").stream()
+                .filter(d -> d.getCreatedAt() != null && d.getCreatedAt().isAfter(from)).count();
+        int queue = draftRepo.findByStatus("new").size() + draftRepo.findByStatus("sent").size();
+        int fresh = newsRepo.findByStatus("new").size();
+        String mode = switch (runtime.publishMode() == null ? "" : runtime.publishMode()) {
+            case "auto" -> "авто (публикация без кнопок)";
+            case "manual" -> "ручной (пересылаете сами)";
+            default -> "админ (по кнопкам)";
+        };
+        return (runtime.isPaused() ? "⏸ ПАУЗА" : "▶️ Работает")
+                + "\nРежим: " + mode
+                + "\nСегодня: опубликовано " + published + ", отклонено " + rejected
+                + "\nОчередь: " + queue + " черновиков, " + fresh + " свежих новостей"
+                + "\nОкно: " + props.window().start() + "–" + props.window().end()
+                + " (cron " + props.cycleCron() + ")"
+                + "\nМем-видео: " + (runtime.videoEnabled() ? "вкл" : "выкл")
+                + (runtime.isPaused() ? "\nСнять паузу: /resume" : "");
+    }
+
+    /** Кнопка «🔍 Собрать новости»: полный цикл (сбор по всем источникам → рерайт → черновики)
+     *  прямо сейчас, рабочее окно не проверяем. Повторное нажатие во время сбора не запускает второй. */
+    private void startResearch() {
+        if (!researchRunning.compareAndSet(false, true)) {
+            notifyEditor("⏳ Сбор уже идёт — как закончится, пришлю результат.");
+            return;
+        }
+        notifyEditor("🔎 Собираю новости по всем источникам… Это займёт 1–3 минуты.");
+        researchPool.submit(() -> {
+            int sent = -1;
+            try {
+                sent = cycle.runCycle(true);
+            } catch (Exception e) {
+                log.error("Ручной сбор упал", e);
+            } finally {
+                researchRunning.set(false);
+            }
+            if (sent < 0) {
+                notifyEditor("⚠️ Сбор упал — подробности в алертах и логах.");
+            } else if (sent == 0) {
+                notifyEditor("🤷 Сбор прошёл, но новых черновиков нет: всё отфильтровалось или это дубликаты.");
+            } else {
+                notifyEditor("✅ Сбор завершён: отправил черновиков — " + sent
+                        + ". Если нужно ещё — «🆕 Новый пост».");
+            }
+        });
     }
 
     /** Постоянная клавиатура внизу чата */
     private void sendMenu(String greeting) {
         ReplyKeyboardMarkup kb = new ReplyKeyboardMarkup(new KeyboardButton("🆕 Новый пост"))
+                .addRow(new KeyboardButton("🔍 Собрать новости"))
                 .resizeKeyboard(true)
                 .isPersistent(true);
         execute(new SendMessage(String.valueOf(props.editorChatId()), greeting).replyMarkup(kb));

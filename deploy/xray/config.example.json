@@ -1,0 +1,180 @@
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "burstObservatory": {
+    "subjectSelector": [
+      "proxy-"
+    ],
+    "pingConfig": {
+      "connectivity": "",
+      "destination": "http://www.gstatic.com/generate_204",
+      "interval": "20s",
+      "sampling": 5,
+      "timeout": "3s"
+    }
+  },
+  "inbounds": [
+    {
+      "tag": "socks-in",
+      "listen": "0.0.0.0",
+      "port": 10808,
+      "protocol": "socks",
+      "settings": {
+        "udp": true,
+        "auth": "noauth"
+      }
+    },
+    {
+      "tag": "http-in",
+      "listen": "0.0.0.0",
+      "port": 10809,
+      "protocol": "http",
+      "settings": {}
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "FINLAND-IP-1",
+            "port": 443,
+            "users": [
+              {
+                "encryption": "none",
+                "flow": "",
+                "id": "YOUR-VLESS-UUID"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "tls",
+        "tlsSettings": {
+          "enableSessionResumption": false,
+          "fingerprint": "firefox",
+          "serverName": "fl2.edgeport.cloud"
+        },
+        "xhttpSettings": {
+          "host": "fl2.edgeport.cloud",
+          "mode": "auto",
+          "path": "/api/v1/sync/"
+        }
+      },
+      "tag": "proxy-fl1"
+    },
+    {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "SWITZERLAND-IP-1",
+            "port": 4443,
+            "users": [
+              {
+                "encryption": "none",
+                "flow": "",
+                "id": "YOUR-VLESS-UUID"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "tls",
+        "tlsSettings": {
+          "enableSessionResumption": false,
+          "fingerprint": "firefox",
+          "serverName": "swo1.nexfile.net"
+        },
+        "xhttpSettings": {
+          "host": "swo1.nexfile.net",
+          "mode": "auto",
+          "path": "/api/v1/sync/"
+        }
+      },
+      "tag": "proxy-sw1"
+    },
+    {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "BULGARIA-IP-1",
+            "port": 443,
+            "users": [
+              {
+                "encryption": "none",
+                "flow": "",
+                "id": "YOUR-VLESS-UUID"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "tls",
+        "tlsSettings": {
+          "enableSessionResumption": false,
+          "fingerprint": "firefox",
+          "serverName": "bl2.nexfile.net"
+        },
+        "xhttpSettings": {
+          "host": "bl2.nexfile.net",
+          "mode": "auto",
+          "path": "/api/v1/sync/"
+        }
+      },
+      "tag": "proxy-bl1"
+    },
+    {
+      "protocol": "freedom",
+      "tag": "direct"
+    }
+  ],
+  "routing": {
+    "balancers": [
+      {
+        "tag": "main-balancer",
+        "selector": [
+          "proxy-"
+        ],
+        "strategy": {
+          "type": "leastLoad",
+          "settings": {
+            "baselines": [
+              "300ms",
+              "600ms",
+              "1s"
+            ],
+            "expected": 1,
+            "maxRTT": "3s",
+            "tolerance": 0.2
+          }
+        },
+        "fallbackTag": "proxy-fl1"
+      }
+    ],
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "ip": [
+          "geoip:private"
+        ],
+        "outboundTag": "direct"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "balancerTag": "main-balancer"
+      }
+    ]
+  }
+}

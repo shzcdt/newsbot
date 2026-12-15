@@ -5,8 +5,6 @@
 # ============================================================
 
 spring:
-  main:
-    web-application-type: none  # боту не нужен веб-сервер — нет и конфликтов портов
   application:
     name: newsbot
   datasource:
@@ -23,6 +21,11 @@ spring:
     init:
       mode: always                # schema.sql с CREATE TABLE IF NOT EXISTS
 
+server:
+  port: 8080                      # Mission Control: http://localhost:8080
+  address: 127.0.0.1              # панель без авторизации — только localhost;
+                                  # на сервере доступ по SSH: ssh -L 8080:localhost:8080
+
 app:
   # Таймзона для окна работы и планировщика
   timezone: Europe/Moscow
@@ -33,15 +36,18 @@ app:
   # Ваш chat_id для черновиков
   editor-chat-id: ${EDITOR_CHAT_ID:1099856732}
 
-  # admin = бот публикует по кнопке; manual = присылает в личку, публикуете сами
+  # admin = бот публикует по кнопке; manual = присылает в личку, публикуете сами;
+  # auto = публикует сразу после валидации фактов (Mission Control, без кнопок)
   publish-mode: admin
 
   # 🔒 ГЛАВНЫЙ ПРЕДОХРАНИТЕЛЬ: false = в канал не уходит НИЧЕГО, даже по кнопке.
   # Включить публикацию: поставить true и перезапустить
-  publish-enabled: false
+  publish-enabled: true
 
-  # Планировщик (cron): циклы каждые 30 мин внутри окна 14:00-16:00, Пн-Пт
+  # Планировщик (cron): циклы каждые 30 мин внутри окна 14:00-16:00, Пн-Пт;
+  # ингест источников — раз в час всегда (чтобы дайджест и дедуп видели всю неделю)
   cycle-cron: "0 0/30 14-15 * * MON-FRI"
+  ingest-cron: "0 30 * * * *"
   digest-cron: "0 0 18 * * SUN"
   backup-cron: "0 0 4 * * *"
 
@@ -52,21 +58,22 @@ app:
     posts-per-cycle: 3
 
   # ------------------------------------------------------------------
-  # ИСТОЧНИКИ. weight — вес источника при ранжировании (0.0–1.0)
-  # lang: en — DeepSeek переведёт и перепишет сразу по-русски
-  # Если RSS не отвечает — откройте url в браузере и поправьте строку
+  # ИСТОЧНИКИ — только Telegram-доноры (решение: RSS-ленты отключены как мусор).
+  # weight — вес источника при ранжировании (0.0–1.0)
+  # Если вернёте RSS — раскомментируйте нужные строки:
+  # - { type: rss,      name: РИА,        url: "https://ria.ru/export/rss2/archive/index.xml",          weight: 0.6, lang: ru }
+  # - { type: rss,      name: РБК,        url: "https://rssexport.rbc.ru/rbcnews/news/30/full.rss",     weight: 0.6, lang: ru }
+  # - { type: rss,      name: Газета.ру,  url: "https://www.gazeta.ru/export/rss/first.xml",            weight: 0.7, lang: ru }
+  # - { type: rss,      name: Lenta,      url: "https://lenta.ru/rss/news",                             weight: 0.8, lang: ru }
+  # - { type: rss,      name: NYT World,  url: "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", weight: 2.0, lang: en }
+  # - { type: rss,      name: CNN World,  url: "http://rss.cnn.com/rss/edition_world.rss",              weight: 2.0, lang: en }
+  # - { type: rss,      name: Fox News,   url: "https://feeds.foxnews.com/foxnews/world",               weight: 2.0, lang: en }
   # ------------------------------------------------------------------
   sources:
-    - { type: rss,      name: РИА,        url: "https://ria.ru/export/rss2/archive/index.xml",          weight: 0.6, lang: ru }
-    - { type: rss,      name: РБК,        url: "https://rssexport.rbc.ru/rbcnews/news/30/full.rss",     weight: 0.6, lang: ru }
-    - { type: rss,      name: Газета.ру,  url: "https://www.gazeta.ru/export/rss/first.xml",            weight: 0.7, lang: ru }
-    - { type: rss,      name: Lenta,      url: "https://lenta.ru/rss/news",                             weight: 0.8, lang: ru }
-    - { type: rss,      name: NYT World,  url: "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", weight: 2.0, lang: en }
-    - { type: rss,      name: CNN World,  url: "http://rss.cnn.com/rss/edition_world.rss",              weight: 2.0, lang: en }
-    - { type: rss,      name: Fox News,   url: "https://feeds.foxnews.com/foxnews/world",               weight: 2.0, lang: en }
-    # Axios: стабильного RSS нет — добавим парсингом страниц позже
     - { type: telegram, name: Новости-эфир, url: "novosti_efir", weight: 0.8, lang: ru }
     - { type: telegram, name: Bankrollo,    url: "bankrollo",    weight: 0.8, lang: ru }
+    - { type: telegram, name: Баррель икры, url: "banki_oil",   weight: 0.8, lang: ru }
+    - { type: telegram, name: КБ,           url: "Cbpub",        weight: 0.8, lang: ru }
     - { type: telegram, name: РИА Новости,  url: "rian_ru",      weight: 1.0, lang: ru }
     - { type: telegram, name: Roflpuls,     url: "roflpuls",     weight: 0.8, lang: ru }
     - { type: telegram, name: cbrstocks,    url: "cbrstocks",    weight: 0.8, lang: ru }
@@ -124,6 +131,35 @@ app:
     - bomb
     - killed
     - nuclear
+
+  # ------------------------------------------------------------------
+  # РЕКЛАМА И МУСОР: посты доноров с этими маркерами не проходят
+  # (erid — обязательная пометка рекламы по закону о рекламе)
+  # ------------------------------------------------------------------
+  ad-keywords:
+    - "erid"
+    - "#реклам"
+    - "промокод"
+    - "партнёрский материал"
+    - "партнерский материал"
+    - "рекламная интеграция"
+    - "подписывайтесь на канал"
+
+  # ------------------------------------------------------------------
+  # МЕМ-ВИДЕО К ПОСТУ (yt-dlp / YouTube): короткий ролик под тему,
+  # подпись к видео = текст поста. Не нашлось — пост с картинкой/текстом.
+  # ------------------------------------------------------------------
+  video:
+    enabled: true
+    min-duration-sec: 3          # короче 3 с — это Vine, не новость
+    max-duration-sec: 90        # длиннее — не влезет в ленту
+    min-views: 1000              # отсекаем пустые ролики
+    max-file-mb: 45              # лимит Bot API ~50 МБ, держим запас
+    dir: "./data/videos"
+    ytdlp-path: ""               # пусто = автодетект: tools/yt-dlp.exe (Win) | yt-dlp (Linux)
+
+  # Дайджест: сколько сюжетов в недельном посте
+  digest-top-n: 8
 
   # Порог смыслового дедупа (эмбеддинги). Серая зона — LLM-сверка по заголовкам
   dedup:

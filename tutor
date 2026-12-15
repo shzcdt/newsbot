@@ -1,5 +1,0 @@
-От топота копыт пыль по полю летит.
-
-public static void main(String[] args) {
-	System.out.println();
-}

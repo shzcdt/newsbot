@@ -2,8 +2,10 @@ package ru.whattrump.newsbot.pipeline;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import ru.whattrump.newsbot.bot.BotService;
+import ru.whattrump.newsbot.bot.Publisher;
 import ru.whattrump.newsbot.config.AppProperties;
 import ru.whattrump.newsbot.image.OgImageFetcher;
 import ru.whattrump.newsbot.ingest.DedupService;
@@ -11,10 +13,12 @@ import ru.whattrump.newsbot.ingest.IngestService;
 import ru.whattrump.newsbot.llm.FactValidator;
 import ru.whattrump.newsbot.llm.RewriteService;
 import ru.whattrump.newsbot.ops.AlertService;
+import ru.whattrump.newsbot.ops.RuntimeSettings;
 import ru.whattrump.newsbot.store.Draft;
 import ru.whattrump.newsbot.store.DraftRepository;
 import ru.whattrump.newsbot.store.News;
 import ru.whattrump.newsbot.store.NewsRepository;
+import ru.whattrump.newsbot.video.VideoFinder;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -25,7 +29,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
-/** Один цикл: сбор → фильтр войны → дедуп → ранжирование → рерайт → валидация → черновик редактору */
+/**
+ * Один цикл: сбор → фильтры → дедуп → ранжирование → рерайт → валидация →
+ * мем-видео → черновик редактору (admin/manual) или сразу в канал (auto).
+ */
 @Service
 public class CycleService {
 
@@ -37,14 +44,18 @@ public class CycleService {
     private final RewriteService rewrite;
     private final FactValidator validator;
     private final OgImageFetcher ogImage;
+    private final VideoFinder videos;
     private final BotService botService;
+    private final Publisher publisher;
     private final AlertService alerts;
+    private final RuntimeSettings runtime;
     private final NewsRepository newsRepo;
     private final DraftRepository draftRepo;
 
     public CycleService(AppProperties props, IngestService ingest, DedupService dedup,
                         RewriteService rewrite, FactValidator validator, OgImageFetcher ogImage,
-                        BotService botService, AlertService alerts,
+                        VideoFinder videos, BotService botService, @Lazy Publisher publisher,
+                        AlertService alerts, RuntimeSettings runtime,
                         NewsRepository newsRepo, DraftRepository draftRepo) {
         this.props = props;
         this.ingest = ingest;
@@ -52,18 +63,22 @@ public class CycleService {
         this.rewrite = rewrite;
         this.validator = validator;
         this.ogImage = ogImage;
+        this.videos = videos;
         this.botService = botService;
+        this.publisher = publisher;
         this.alerts = alerts;
+        this.runtime = runtime;
         this.newsRepo = newsRepo;
         this.draftRepo = draftRepo;
     }
 
-    public void runCycle(boolean ignoreWindow) {
+    /** @return сколько черновиков отправлено; -1 — цикл упал */
+    public int runCycle(boolean ignoreWindow) {
         ZonedDateTime now = ZonedDateTime.now(ZoneId.of(props.timezone()));
         if (!ignoreWindow && !props.inWindow(now)) {
             log.info("Вне рабочего окна ({} {}) — цикл пропущен",
                     now.getDayOfWeek(), now.toLocalTime());
-            return;
+            return 0;
         }
         try {
             IngestService.IngestStats st = ingest.ingest();
@@ -86,13 +101,19 @@ public class CycleService {
                 }
             }
             log.info("Цикл завершён: отправлено {} черновиков", sent);
+            runtime.markCycle("sent=" + sent + ", кандидатов=" + candidates.size()
+                    + ", новых=" + st.added());
+            return sent;
         } catch (Exception e) {
             log.error("Цикл упал", e);
             alerts.alert("Цикл упал: " + e.getMessage());
+            runtime.markCycle("error: " + e.getMessage());
+            return -1;
         }
     }
 
-    /** Полная обработка одного кандидата: рерайт → валидация → черновик → отправка. true = черновик ушёл */
+    /** Полная обработка одного кандидата: рерайт → валидация → видео → черновик/публикация.
+     *  true = черновик ушёл редактору (или в канал в режиме auto) */
     public boolean processCandidate(DedupService.Candidate c) {
         News n = c.news();
         RewriteService.Result r = rewrite.rewrite(n, c.similarTitles());
@@ -109,17 +130,31 @@ public class CycleService {
             alerts.alert("Рерайт потерял факты из новости, пост не отправлен: " + n.getTitle());
             return false;
         }
-        String image = n.getImageUrl();
-        if (image == null && isRss(n)) {
-            image = ogImage.fetch(n.getUrl());
-        }
+
         Draft d = new Draft();
         d.setNewsId(n.getId());
         d.setText(r.text());
-        d.setImageUrl(image);
         d.setStatus("new");
         d.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
+
+        // Мем-видео под тему (yt-dlp/YouTube); нашлось — без og:image
+        if (runtime.videoEnabled()) {
+            videos.findFor(n.getTitle()).ifPresent(f -> d.setVideoPath(f.getAbsolutePath()));
+        }
+        if (d.getVideoPath() == null) {
+            String image = n.getImageUrl();
+            if (image == null && isRss(n)) {
+                image = ogImage.fetch(n.getUrl());
+            }
+            d.setImageUrl(image);
+        }
+
         draftRepo.save(d);
+
+        if ("auto".equalsIgnoreCase(runtime.publishMode())) {
+            publisher.publish(d);   // внутри: publish-enabled, пауза, деградация видео→фото→текст
+            return d.getStatus() != null && d.getStatus().equals("published");
+        }
         botService.sendDraft(d, n);
         return true;
     }

@@ -31,6 +31,9 @@ public class Draft {
 
     private String imageUrl;
 
+    /** Мем-видео к посту (локальный файл, найден yt-dlp) */
+    private String videoPath;
+
     @Column(length = 16)
     private String status;
 
