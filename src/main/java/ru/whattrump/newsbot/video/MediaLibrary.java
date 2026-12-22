@@ -21,17 +21,17 @@ public final class MediaLibrary implements VideoProvider {
         if (provider.isBlank() || clip.id().isBlank() || proof.isBlank() || clip.rightsUntil()==null ||
                 !clip.rightsUntil().isAfter(clock.instant())) throw new IllegalArgumentException();
         db.update("""
-                INSERT INTO media_assets(provider,external_id,caption,tags,seconds,views,hash,proof,rights_until,approved)
-                VALUES(?,?,?,?,?,?,?,?,?,1)
+                INSERT INTO media_assets(provider,external_id,caption,tags,seconds,views,hash,proof,rights_until,approved,preview_allowed,preview_until)
+                VALUES(?,?,?,?,?,?,?,?,?,1,0,0)
                 ON CONFLICT(provider,external_id) DO UPDATE SET caption=excluded.caption,tags=excluded.tags,
                   seconds=excluded.seconds,views=excluded.views,hash=excluded.hash,proof=excluded.proof,
-                  rights_until=excluded.rights_until,approved=1
+                  rights_until=excluded.rights_until,approved=1,preview_allowed=0,preview_until=0
                 """,provider,clip.id(),clip.caption(),tags.toLowerCase(Locale.ROOT),clip.seconds(),
                 clip.views(),clip.hash(),proof,clip.rightsUntil().toEpochMilli());
     }
 
     public void revoke(long id) {
-        db.update("UPDATE media_assets SET approved=0 WHERE id=?",id);
+        db.update("UPDATE media_assets SET approved=0,preview_allowed=0,preview_until=0 WHERE id=?",id);
     }
 
     public boolean used(long id,String publication) {

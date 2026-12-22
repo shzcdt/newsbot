@@ -105,6 +105,11 @@ public class SchemaMigrator {
                 recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(provider,operation))
             """;
+    private static final String V16 = """
+            ALTER TABLE media_assets ADD COLUMN preview_allowed INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE media_assets ADD COLUMN preview_until INTEGER NOT NULL DEFAULT 0;
+            CREATE INDEX media_preview_expiry ON media_assets(preview_allowed,preview_until)
+            """;
     private final JdbcTemplate jdbc;
 
     public SchemaMigrator(JdbcTemplate jdbc) {
@@ -126,7 +131,7 @@ public class SchemaMigrator {
                     applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """);
-        var scripts = java.util.List.of(V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15);
+        var scripts = java.util.List.of(V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16);
         var versions = jdbc.queryForList("SELECT version FROM schema_versions ORDER BY version", Long.class);
         for (int i = 0; i < versions.size(); i++) {
             if (i >= scripts.size() || versions.get(i) != i + 1 ||

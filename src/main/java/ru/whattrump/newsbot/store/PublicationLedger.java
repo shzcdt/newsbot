@@ -86,20 +86,21 @@ public class PublicationLedger {
                 d.getTgMessageId(), channel());
     }
 
-    /** Initial card may attach only a currently approved candidate from the current list. */
+    /** Initial card may attach current public media or an editor-preview-only asset from the current list. */
     public boolean attachInitial(Draft draft,long asset,int position,String hash,String version) {
         return db.update("""
                 INSERT INTO draft_media_choice(draft_id,asset_id,position,sha256,list_version)
                 SELECT d.id,a.id,?,?,? FROM drafts d
                 JOIN video_list_heads h ON h.news_id=d.news_id AND h.version=?
                 JOIN video_options s ON s.version=h.version AND s.position=? AND s.rights_until>?
-                JOIN media_assets a ON a.id=? AND a.approved=1 AND a.hash=? AND a.rights_until>?
+                JOIN media_assets a ON a.id=? AND a.hash=? AND
+                    ((a.approved=1 AND a.rights_until>?) OR (a.preview_allowed=1 AND a.preview_until>?))
                     AND ((s.source='LIBRARY' AND CAST(a.id AS TEXT)=s.asset)
                          OR (s.source IN ('TIKTOK','YOUTUBE') AND a.provider=lower(s.source) AND a.external_id=s.asset))
                 WHERE d.id=? AND d.status='new' AND d.tg_message_id IS NULL
                 ON CONFLICT(draft_id) DO NOTHING
                 """,position,hash,version,version,position,System.currentTimeMillis(),
-                asset,hash,System.currentTimeMillis(),draft.getId())==1;
+                asset,hash,System.currentTimeMillis(),System.currentTimeMillis(),draft.getId())==1;
     }
 
     @Transactional
@@ -113,10 +114,10 @@ public class PublicationLedger {
                 UPDATE moderation_cards SET stage='revising',token=? WHERE draft_id=? AND token=?
                 AND stage='ready' AND EXISTS (SELECT 1 FROM drafts WHERE id=? AND status='sent')
                 AND NOT EXISTS (SELECT 1 FROM publication_intents WHERE draft_id=?)
-                AND (? IS NULL OR EXISTS (SELECT 1 FROM media_assets WHERE id=? AND approved=1
-                  AND rights_until>? AND hash=?))
+                AND (? IS NULL OR EXISTS (SELECT 1 FROM media_assets WHERE id=? AND hash=? AND
+                  ((approved=1 AND rights_until>?) OR (preview_allowed=1 AND preview_until>?))))
                 """,token(),draft.getId(),token,draft.getId(),draft.getId(),assetId,assetId,
-                System.currentTimeMillis(),hash)!=1) return false;
+                hash,System.currentTimeMillis(),System.currentTimeMillis())!=1) return false;
         db.update("DELETE FROM draft_media_choice WHERE draft_id=?",draft.getId());
         if (assetId!=null) db.update("INSERT INTO draft_media_choice(draft_id,asset_id,position,sha256,list_version) VALUES(?,?,?,?,?)",
                 draft.getId(),assetId,position,hash,listVersion);

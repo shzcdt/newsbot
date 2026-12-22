@@ -79,6 +79,39 @@ public class VideoFinder {
         return out;
     }
 
+    /** Download a specifically selected YouTube ID when the owner has enabled the licensed fallback. */
+    public Path downloadById(String id) {
+        if (id==null || !id.matches("[A-Za-z0-9_-]{11}")) return null;
+        Path file=null;
+        try {
+            Path dir=Path.of(props.video().dir());
+            Files.createDirectories(dir);
+            file=Files.createTempFile(dir,"youtube-", ".mp4");
+            Files.deleteIfExists(file);
+            Process process=ytdlp("--no-playlist","--no-part","--no-cache-dir","--retries","0",
+                    "--max-filesize",props.video().maxFileMb()+"M","-f",
+                    "b[ext=mp4][filesize<"+props.video().maxFileMb()+"M]/b[ext=mp4]",
+                    "--merge-output-format","mp4","-o",file.toString(),
+                    "https://www.youtube.com/watch?v="+id).redirectErrorStream(true).start();
+            Thread drain=new Thread(()->{try { process.getInputStream().readAllBytes(); } catch(IOException ignored) { }});
+            drain.setDaemon(true);
+            drain.start();
+            if (!process.waitFor(90,TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                Files.deleteIfExists(file);
+                return null;
+            }
+            drain.join(1000);
+            if (process.exitValue()==0 && Files.isRegularFile(file) && Files.size(file)>0) return file;
+            Files.deleteIfExists(file);
+            return null;
+        } catch (Exception unavailable) {
+            if (file!=null) try { Files.deleteIfExists(file); } catch (IOException ignored) { }
+            log.debug("Разрешённое скачивание YouTube недоступно: {}",unavailable.getClass().getSimpleName());
+            return null;
+        }
+    }
+
     /** Windows: tools/yt-dlp.exe из проекта; Linux: yt-dlp из PATH (или путь из конфига).
      *  Если рядом лежит ffmpeg (tools/ffmpeg.exe | tools/ffmpeg) — указываем его yt-dlp. */
     private ProcessBuilder ytdlp(String... args) throws IOException {

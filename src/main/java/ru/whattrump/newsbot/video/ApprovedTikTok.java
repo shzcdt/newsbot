@@ -2,7 +2,6 @@ package ru.whattrump.newsbot.video;
 
 import java.io.IOException;
 import java.nio.file.*;
-import java.util.concurrent.TimeUnit;
 import ru.whattrump.newsbot.store.MediaSnapshot;
 
 /** Only called after a current rights record with an exact external ID has been found. */
@@ -11,9 +10,8 @@ final class ApprovedTikTok {
 
     static void cache(VideoProvider.Clip clip, Path directory, Download download,
                       VerifiedVideo.Probe probe) throws IOException {
-        String url=clip.caption().split(" ",2)[0];
-        if (!clip.id().matches("[0-9]{5,24}") ||
-                !url.matches("https://www[.]tiktok[.]com/@[A-Za-z0-9_.]{1,32}/video/"+clip.id()) ||
+        String url=clip.downloadUrl();
+        if (!sourceMatchesClip(clip) || !clip.downloadEnabled() || !directUrl(url) ||
                 clip.hash()==null || !clip.hash().matches("[a-f0-9]{64}"))
             throw new IOException("Недопустимый источник");
         Files.createDirectories(directory);
@@ -35,21 +33,58 @@ final class ApprovedTikTok {
     }
 
     static void fetch(String url,Path file) throws IOException {
-        var builder=new ProcessBuilder("yt-dlp","--ignore-config","--no-playlist","--no-part",
-                "--no-cache-dir","--max-filesize","45M","--socket-timeout","8","--retries","0",
-                "--extractor-retries","0","--fragment-retries","0","-f","best[ext=mp4][protocol=https]",
-                "-o",file.toAbsolutePath().toString(),"--",url)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD);
-        builder.environment().keySet().retainAll(java.util.Set.of("PATH","HTTP_PROXY","HTTPS_PROXY","NO_PROXY","LANG"));
-        var process=builder.start();
+        fetchDirect(url,file);
+    }
+
+    static boolean directUrl(String value) {
+        if (value==null || value.length()>4096) return false;
         try {
-            if (!process.waitFor(35,TimeUnit.SECONDS) || process.exitValue()!=0)
-                throw new IOException("Ролик недоступен");
+            var uri=java.net.URI.create(value);
+            String host=uri.getHost();
+            return "https".equalsIgnoreCase(uri.getScheme()) && host!=null &&
+                    (host.equals("v16-webapp.tiktok.com") || host.endsWith(".tiktokcdn.com")) &&
+                    uri.getUserInfo()==null && uri.getFragment()==null;
+        } catch (IllegalArgumentException invalid) { return false; }
+    }
+
+    static boolean sourceMatchesClip(VideoProvider.Clip clip) {
+        if (clip==null || !clip.id().matches("[0-9]{5,24}")) return false;
+        String source=clip.caption()==null?"":clip.caption().split(" ",2)[0];
+        return source.matches("https://www[.]tiktok[.]com/@[A-Za-z0-9_.]{1,32}/video/"+clip.id());
+    }
+
+    static void fetchDirect(String url,Path file) throws IOException {
+        if (!directUrl(url)) throw new IOException("Нужен прямой HTTPS downloadUrl TikTok");
+        var client=java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.NEVER)
+                .connectTimeout(java.time.Duration.ofSeconds(8)).build();
+        var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
+                .timeout(java.time.Duration.ofSeconds(35)).GET().build();
+        try {
+            var response=client.send(request,java.net.http.HttpResponse.BodyHandlers.ofInputStream());
+            if (response.statusCode()!=200) {
+                response.body().close();
+                throw new IOException("Direct MP4 response was not HTTP 200");
+            }
+            long declared=response.headers().firstValueAsLong("Content-Length").orElse(-1);
+            if (declared>45L*1024*1024) {
+                response.body().close();
+                throw new IOException("MP4 exceeds size limit");
+            }
+            try (var input=response.body(); var output=Files.newOutputStream(file)) {
+                byte[] buffer=new byte[8192];
+                long total=0;
+                int count;
+                while ((count=input.read(buffer))!=-1) {
+                    total+=count;
+                    if (total>45L*1024*1024) throw new IOException("MP4 exceeds size limit");
+                    output.write(buffer,0,count);
+                }
+                if (total==0) throw new IOException("Empty MP4 response");
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new IOException(interrupted);
-        } finally {
-            if (process.isAlive()) process.destroyForcibly();
+            throw new IOException("TikTok download interrupted",interrupted);
         }
     }
+
 }

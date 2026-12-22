@@ -107,6 +107,9 @@ public final class TikTokVideoProvider implements VideoProvider {
         }
         var plays=row.path("plays");
         Long views=plays.isIntegralNumber() && plays.canConvertToLong() && plays.longValue()>=0 ? plays.longValue() : null;
-        return Optional.of(new Clip(id,caption.toString(),seconds,views,null,null,null));
+        String downloadUrl=row.path("downloadUrl").asText("");
+        if (downloadUrl.isBlank()) downloadUrl=null;
+        return Optional.of(new Clip(id,caption.toString(),seconds,views,null,null,null,
+                downloadUrl,row.path("downloadEnabled").isBoolean() && row.path("downloadEnabled").booleanValue()));
     }
 }

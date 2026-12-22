@@ -126,4 +126,19 @@ class TikTokVideoProviderTest {
         assertEquals(200,TikTokVideoProvider.parse(row.put("durationSeconds",200)).orElseThrow().seconds());
         assertTrue(TikTokVideoProvider.parse(row.put("durationSeconds",200.1)).isEmpty());
     }
+
+    @Test void parserRetainsDirectDownloadPermissionSeparatelyFromPlaybackUrl() {
+        var row=json.createObjectNode().put("videoId","123456").put("authorHandle","demo")
+                .put("videoUrl","https://www.tiktok.com/@demo/video/123456")
+                .put("downloadUrl","https://v16-webapp.tiktok.com/download.mp4")
+                .put("downloadEnabled",true).put("durationSeconds",12);
+        var clip=TikTokVideoProvider.parse(row).orElseThrow();
+        assertEquals("https://v16-webapp.tiktok.com/download.mp4",clip.downloadUrl());
+        assertTrue(clip.downloadEnabled());
+
+        row.put("downloadEnabled",false);
+        var disabled=TikTokVideoProvider.parse(row).orElseThrow();
+        assertFalse(disabled.downloadEnabled());
+        assertEquals("https://v16-webapp.tiktok.com/download.mp4",disabled.downloadUrl());
+    }
 }

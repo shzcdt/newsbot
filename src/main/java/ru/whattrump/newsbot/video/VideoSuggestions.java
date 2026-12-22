@@ -15,6 +15,7 @@ public class VideoSuggestions {
     public record Suggestion(String version,int position,String source,String asset,String caption,int score,String url,boolean attachable) {}
     private final JdbcTemplate db;
     private final RuntimeSettings settings;
+    private final VideoFinder finder;
     private final MetadataHttp http=new MetadataHttp();
     @Value("${app.v2.tiktok-enabled:false}") private boolean tikTok;
     @Value("${app.v2.apify-limit-microusd:0}") private long limit;
@@ -41,6 +42,7 @@ public class VideoSuggestions {
                             @Value("${app.v2.youtube-metadata:false}") boolean allowYouTube) {
         this.db=db;
         this.settings=settings;
+        this.finder=finder;
 
         this.allowYouTube=allowYouTube;
         this.clock=Clock.systemUTC();
@@ -126,8 +128,9 @@ public class VideoSuggestions {
                 if (rows.isEmpty()) continue;
                 try {
                     var ranked=rank(news,queries,policy,rows);
-                    shown.addAll(ranked);
-                    if (ranked.stream().anyMatch(this::ready) || shown.size()>=3) break;
+                    var resolved=ranked.stream().map(pick->materialize(pick)).filter(Objects::nonNull).toList();
+                    shown.addAll(resolved);
+                    if (resolved.stream().anyMatch(this::ready) || shown.size()>=3) break;
                 } catch (IllegalStateException | IllegalArgumentException unavailable) {
                     org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
                             .warn("Ранжирование видео #{}: {}",news,
@@ -140,6 +143,9 @@ public class VideoSuggestions {
         }
         shown.sort(Comparator.comparing(this::ready).reversed()
                 .thenComparing(Comparator.comparingInt(VideoSelection.Pick::score).reversed()));
+        if (verified!=null && shown.stream().noneMatch(this::ready))
+            org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class).warn(
+                    "Нет проверенного видеофайла для новости #{}: TikTok/YouTube кандидаты не прошли доступ, разрешение или MP4-проверку",news);
         if (shown.size()>3) shown.subList(3,shown.size()).clear();
         String version=UUID.randomUUID().toString();
         new org.springframework.transaction.support.TransactionTemplate(
@@ -175,20 +181,59 @@ public class VideoSuggestions {
                 """,(rs,i)->new VideoProvider.Clip(clip.id(),clip.caption(),rs.getInt(2),clip.views(),rs.getString(1),
                         Instant.ofEpochMilli(rs.getLong(4)),Instant.ofEpochMilli(rs.getLong(3))),
                     row.source().name().toLowerCase(Locale.ROOT),clip.id(),clock.millis());
-            if (match.isEmpty()) return row;
-            row=new VideoSelection.Metadata(row.source(),match.getFirst());
+            if (!match.isEmpty()) {
+                row=new VideoSelection.Metadata(row.source(),match.getFirst());
+            } else {
+                var preview=db.query("""
+                    SELECT a.hash,a.seconds,a.preview_until,(SELECT max(at) FROM media_usage WHERE asset=a.id)
+                    FROM media_assets a WHERE provider=? AND external_id=? AND preview_allowed=1 AND preview_until>?
+                    """,(rs,i)->new VideoProvider.Clip(clip.id(),clip.caption(),rs.getInt(2),clip.views(),rs.getString(1),
+                            Instant.ofEpochMilli(rs.getLong(4)),Instant.ofEpochMilli(rs.getLong(3)),clip.downloadUrl(),clip.downloadEnabled()),
+                        row.source().name().toLowerCase(Locale.ROOT),clip.id(),clock.millis());
+                if (!preview.isEmpty()) row=new VideoSelection.Metadata(row.source(),preview.getFirst());
+                else return row;
+            }
         }
         var approved=row.clip();
         if (approved.lastUse()!=null && approved.lastUse().plusSeconds(30L*86400).isAfter(clock.instant())) return null;
-        if (verified!=null) {
+        if (verified!=null && approved.hash()!=null) {
             try {
-                if (row.source()==VideoProvider.Source.TIKTOK && (replay==null || replay.isBlank()))
-                    verified.ensureTikTok(approved);
                 verified.load(approved.hash(),approved.seconds());
             }
             catch (java.io.IOException | IllegalArgumentException missing) { return null; }
         }
         return row;
+    }
+
+    private VideoSelection.Pick materialize(VideoSelection.Pick pick) {
+        var clip=pick.clip();
+        if (ready(pick) || verified==null) return pick;
+        try {
+            VerifiedVideo.Acquired file=switch(pick.source()) {
+                case TIKTOK -> verified.acquireTikTok(clip);
+                case YOUTUBE -> verified.acquireYouTube(clip,finder);
+                case LIBRARY -> throw new java.io.IOException("Library metadata did not resolve to an approved file");
+            };
+            long until=file.previewUntil().toEpochMilli();
+            db.update("""
+                    INSERT INTO media_assets(provider,external_id,caption,tags,seconds,views,hash,proof,rights_until,
+                        approved,preview_allowed,preview_until)
+                    VALUES(?,?,?,?,?,?,?, ?,0,0,1,?)
+                    ON CONFLICT(provider,external_id) DO UPDATE SET caption=excluded.caption,tags=excluded.tags,
+                        seconds=excluded.seconds,views=excluded.views,hash=excluded.hash,proof=excluded.proof,
+                        rights_until=0,preview_allowed=CASE WHEN media_assets.approved=1 THEN 0 ELSE 1 END,
+                        preview_until=CASE WHEN media_assets.approved=1 THEN 0 ELSE excluded.preview_until END
+                    WHERE media_assets.approved=0
+                    """,pick.source().name().toLowerCase(Locale.ROOT),clip.id(),clip.caption(),clip.caption().toLowerCase(Locale.ROOT),
+                    file.seconds(),clip.views(),file.hash(),"owner-confirmed written source permission; editor-preview only",until);
+            var cached=new VideoProvider.Clip(clip.id(),clip.caption(),file.seconds(),clip.views(),file.hash(),null,
+                    file.previewUntil(),clip.downloadUrl(),clip.downloadEnabled());
+            return new VideoSelection.Pick(pick.source(),cached,pick.score());
+        } catch (java.io.IOException | IllegalArgumentException blocked) {
+            org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class).warn("Кандидат {} видео #{} пропущен: {}",
+                    pick.source(),clip.id(),blocked.getMessage());
+            return null;
+        }
     }
 
     private List<VideoSelection.Pick> rank(long news,List<String> queries,Policies.Policy policy,
@@ -233,7 +278,8 @@ public class VideoSuggestions {
     public List<Suggestion> find(long draft) {
         return db.query("""
                 SELECT s.version,s.position,s.source,s.asset,s.caption,s.score,
-                   EXISTS (SELECT 1 FROM media_assets a WHERE a.approved=1 AND a.rights_until>? AND a.hash IS NOT NULL
+                   EXISTS (SELECT 1 FROM media_assets a WHERE a.hash IS NOT NULL AND
+                      ((a.approved=1 AND a.rights_until>?) OR (a.preview_allowed=1 AND a.preview_until>?))
                       AND ((s.source='LIBRARY' AND CAST(a.id AS TEXT)=s.asset)
                            OR (s.source IN ('TIKTOK','YOUTUBE') AND a.provider=lower(s.source) AND a.external_id=s.asset))) AS attachable
                 FROM video_options s JOIN video_list_heads h ON h.version=s.version
@@ -251,7 +297,7 @@ public class VideoSuggestions {
                 if (candidate.matches("https://www[.]tiktok[.]com/@[A-Za-z0-9_.]{1,32}/video/"+asset)) url=candidate;
             }
             return new Suggestion(rs.getString("version"),rs.getInt("position"),source,asset,rs.getString("caption"),rs.getInt("score"),url,rs.getBoolean("attachable"));
-        },clock.millis(),draft,policyKey(policy()),clock.millis(),clock.millis());
+        },clock.millis(),clock.millis(),draft,policyKey(policy()),clock.millis(),clock.millis());
     }
 
     public record Asset(long id,int position,String hash,int seconds,String version) {}
@@ -265,23 +311,24 @@ public class VideoSuggestions {
                 JOIN drafts d ON d.news_id=h.news_id
                 JOIN media_assets a ON ((s.source='LIBRARY' AND CAST(a.id AS TEXT)=s.asset)
                       OR (s.source IN ('TIKTOK','YOUTUBE') AND a.provider=lower(s.source) AND a.external_id=s.asset))
-                WHERE d.id=? AND l.policy=? AND d.status IN ('new','sent') AND a.approved=1 AND a.rights_until>? AND s.rights_until>?
+                WHERE d.id=? AND l.policy=? AND d.status IN ('new','sent')
+                    AND ((a.approved=1 AND a.rights_until>?) OR (a.preview_allowed=1 AND a.preview_until>?)) AND s.rights_until>?
                     AND a.hash IS NOT NULL AND s.position>coalesce(
                          (SELECT position FROM draft_media_choice WHERE draft_id=d.id AND list_version=s.version),0)
                     AND NOT EXISTS (SELECT 1 FROM editorial_events
                             WHERE action='MEME_REJECT/'||d.id||'/'||s.version||'/'||s.position)
                 ORDER BY s.position LIMIT 3
                 """,(rs,i)->new Asset(rs.getLong(1),rs.getInt(2),rs.getString(3),rs.getInt(4),rs.getString(5)),
-                draft,policyKey(policy()),clock.millis(),clock.millis());
+                draft,policyKey(policy()),clock.millis(),clock.millis(),clock.millis());
     }
 
     public Optional<Asset> currentAsset(long draft) {
         return db.query("""
                 SELECT a.id,dc.position,a.hash,a.seconds,dc.list_version FROM draft_media_choice dc
-                JOIN media_assets a ON a.id=dc.asset_id WHERE dc.draft_id=? AND approved=1
-                AND rights_until>? AND a.hash=dc.sha256
+                JOIN media_assets a ON a.id=dc.asset_id WHERE dc.draft_id=?
+                AND ((a.approved=1 AND a.rights_until>?) OR (a.preview_allowed=1 AND a.preview_until>?)) AND a.hash=dc.sha256
                 """,(rs,i)->new Asset(rs.getLong(1),rs.getInt(2),rs.getString(3),rs.getInt(4),rs.getString(5)),
-                draft,clock.millis()).stream().findFirst();
+                draft,clock.millis(),clock.millis()).stream().findFirst();
     }
 
     public Optional<Integer> currentPosition(long draft) {
@@ -309,11 +356,12 @@ public class VideoSuggestions {
                 WHERE d.id=? AND d.status='sent' AND s.position=? AND s.rights_until>?
                   AND s.version=coalesce(?,(SELECT version FROM video_list_heads WHERE news_id=n.id))
                   AND (? IS NOT NULL OR l.policy=?)
-                  AND EXISTS (SELECT 1 FROM media_assets a WHERE a.approved=1 AND a.rights_until>?
+                  AND EXISTS (SELECT 1 FROM media_assets a WHERE
+                    ((a.approved=1 AND a.rights_until>?) OR (a.preview_allowed=1 AND a.preview_until>?))
                     AND ((s.source='LIBRARY' AND CAST(a.id AS TEXT)=s.asset)
                          OR (s.source IN ('TIKTOK','YOUTUBE') AND a.provider=lower(s.source) AND a.external_id=s.asset)))
                 ON CONFLICT(action) DO NOTHING
                 """,decision,decision,reason,clock.millis(),draft,position,clock.millis(),
-                version,version,policyKey(policy()),clock.millis())==1;
+                version,version,policyKey(policy()),clock.millis(),clock.millis())==1;
     }
 }

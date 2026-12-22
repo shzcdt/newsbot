@@ -33,8 +33,10 @@ class SchemaMigratorTest {
     void freshAndRestart() {
         start();
         start();
-        assertEquals(15, db.queryForObject("SELECT count(*) FROM schema_versions", Integer.class));
+        assertEquals(16, db.queryForObject("SELECT count(*) FROM schema_versions", Integer.class));
         assertEquals(0, db.queryForObject("SELECT count(*) FROM settings", Integer.class));
+        assertEquals(1,db.queryForObject("SELECT count(*) FROM pragma_table_info('media_assets') WHERE name='preview_allowed'",Integer.class));
+        assertEquals(1,db.queryForObject("SELECT count(*) FROM pragma_table_info('media_assets') WHERE name='preview_until'",Integer.class));
     }
 
     @Test
