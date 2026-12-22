@@ -21,7 +21,7 @@ class TikTokVideoProviderTest {
             assertEquals("Authorization",header);
             if (body!=null) {
                 starts++;
-                assertTrue(url.contains("maxTotalChargeUsd=0.01"));
+                assertTrue(url.contains("maxTotalChargeUsd=0.05"));
                 assertEquals(false,((Map<?,?>)body).get("transcripts"));
                 assertEquals(10,((Map<?,?>)body).get("maxResults"));
                 return json.valueToTree(Map.of("data",Map.of("id","run1","status","RUNNING")));
@@ -48,7 +48,7 @@ class TikTokVideoProviderTest {
     }
 
     @Test void settleAndRefuseRepeat() {
-        var client=new TikTokVideoProvider(db,http,"fixture",1,10_000);
+        var client=new TikTokVideoProvider(db,http,"fixture",1,50_000);
         var clip=client.search("react").getFirst();
         assertNull(clip.views());
         assertNull(clip.rightsUntil());

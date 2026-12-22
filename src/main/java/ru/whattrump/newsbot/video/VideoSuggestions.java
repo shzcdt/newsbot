@@ -78,7 +78,7 @@ public class VideoSuggestions {
                     }
                 }
             });
-        } else if (tikTok && limit>=10_000 && limit<=100000)
+        } else if (tikTok && limit>=50_000 && limit<=100000)
             external.add(new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,limit));
         if (allowYouTube) external.add(new YouTubeDataProvider(http,System.getenv("YOUTUBE_API_KEY")));
         if ("youtube".equals(settings.get("video.first"))) Collections.reverse(external);

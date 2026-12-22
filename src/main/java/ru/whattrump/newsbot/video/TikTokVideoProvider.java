@@ -10,7 +10,7 @@ import java.util.*;
 public final class TikTokVideoProvider implements VideoProvider {
     private static final String API="https://api.apify.com/v2/";
     private static final String PROVIDER="apify-steadyfetch";
-    private static final long RUN_CAP=10_000;
+    private static final long RUN_CAP=50_000;
     private final JdbcTemplate db;
     private final MetadataHttp http;
     private final BudgetLedger ledger;
@@ -56,7 +56,7 @@ public final class TikTokVideoProvider implements VideoProvider {
             if (total>limit || pending!=1) throw new IllegalStateException("Сверьте бюджет пилота");
         });
         try {
-            var run=call("acts/steadyfetch~tiktok-keyword-search/runs?maxTotalChargeUsd=0.01&timeout=45&waitForFinish=8",
+            var run=call("acts/steadyfetch~tiktok-keyword-search/runs?maxTotalChargeUsd=0.05&timeout=45&waitForFinish=8",
                     Map.of("keywords",List.of(phrase),"maxResults",10,"maxEmptyPages",1,"transcripts",false)).path("data");
             String id=identifier(run,"id");
             // Сохраняем ID отдельно от неизменного ключа идемпотентности.
