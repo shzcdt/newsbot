@@ -68,6 +68,37 @@ class VideoDeliveryFlowTest {
         assertEquals(0,db.queryForObject("SELECT count(*) FROM media_assets WHERE provider='youtube' AND approved=1",Integer.class));
     }
 
+    @Test void selectedTikTokCandidateIsEnrichedByScrapingMonkeyBeforeFileDownload() throws Exception {
+        String id="123459";
+        String sourceUrl="https://www.tiktok.com/@demo/video/"+id;
+        byte[] fixture=mp4Fixture(3);
+        var metadataHttp=new MetadataHttp() {
+            @Override com.fasterxml.jackson.databind.JsonNode request(String url,String header,String credential,Object body) {
+                var json=new com.fasterxml.jackson.databind.ObjectMapper();
+                if (body!=null) return json.valueToTree(java.util.Map.of("data",java.util.Map.of("id","sm-e2e","status","RUNNING")));
+                if (url.contains("/actor-runs/")) return json.valueToTree(java.util.Map.of("data",java.util.Map.of(
+                        "id","sm-e2e","status","SUCCEEDED","defaultDatasetId","sm-e2e-data","usageTotalUsd",0.0025,
+                        "pricingInfo",java.util.Map.of("pricingModel","PAY_PER_EVENT"))));
+                return json.valueToTree(List.of(java.util.Map.ofEntries(
+                        java.util.Map.entry("resultType","video"),java.util.Map.entry("mediaType","video"),
+                        java.util.Map.entry("id",id),java.util.Map.entry("url",sourceUrl),
+                        java.util.Map.entry("username","demo"),java.util.Map.entry("availability","public"),
+                        java.util.Map.entry("isPrivate",false),java.util.Map.entry("isSecret",false),
+                        java.util.Map.entry("durationSeconds",12),
+                        java.util.Map.entry("downloadUrl","https://v16-webapp.tiktok.com/scrapingmonkey-file.mp4"),
+                        java.util.Map.entry("downloadEnabled",true))));
+            }
+        };
+        var metadata=new ScrapingMonkeyTikTokMetadata(db,metadataHttp,"fixture-token",10_000);
+        var sent=runFlow("scrapingmonkey-enrichment",List.of(provider(VideoProvider.Source.TIKTOK,
+                List.of(tiktok(id,null,false)))),(url,path)->{
+                    assertEquals("https://v16-webapp.tiktok.com/scrapingmonkey-file.mp4",url);
+                    Files.write(path,fixture);
+                },found->null,metadata);
+        assertVideoSent(sent,fixture);
+        assertEquals(2500,db.queryForObject("SELECT actual FROM api_usage WHERE provider='apify-scrapingmonkey'",Integer.class));
+    }
+
     @Test void whenNeitherProviderReturnsAFileEditorGetsTextAndDiagnosticIsLogged(
             org.springframework.boot.test.system.CapturedOutput output) throws Exception {
         var sent=runFlow("no-file",List.of(
@@ -83,6 +114,12 @@ class VideoDeliveryFlowTest {
 
     private List<BaseRequest<?,?>> runFlow(String key,List<VideoProvider> providers,
             VerifiedVideo.DirectDownloader direct,FinderDownload youtubeDownload) throws Exception {
+        return runFlow(key,providers,direct,youtubeDownload,null);
+    }
+
+    private List<BaseRequest<?,?>> runFlow(String key,List<VideoProvider> providers,
+            VerifiedVideo.DirectDownloader direct,FinderDownload youtubeDownload,
+            ScrapingMonkeyTikTokMetadata metadata) throws Exception {
         String article="article-"+key;
         var item=new News();
         item.setTitle("reaction scene"); item.setText("Fixture story"); item.setUrl("https://example.invalid/"+key);
@@ -98,6 +135,11 @@ class VideoDeliveryFlowTest {
         };
         var suggestions=new VideoSuggestions(db,runtime,finder,true);
         ReflectionTestUtils.setField(suggestions,"verified",verified);
+        if (metadata!=null) {
+            suggestions.configureScrapingMonkey(metadata);
+            ReflectionTestUtils.setField(suggestions,"scrapingMonkeyEnabled",true);
+            ReflectionTestUtils.setField(suggestions,"scrapingMonkeyLimit",10_000L);
+        }
         suggestions.save(savedNews.getId(),List.of("reaction"),providers,Policies.VIDEO1);
 
         var draft=new Draft();

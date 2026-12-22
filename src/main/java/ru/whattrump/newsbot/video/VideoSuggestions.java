@@ -16,9 +16,12 @@ public class VideoSuggestions {
     private final JdbcTemplate db;
     private final RuntimeSettings settings;
     private final VideoFinder finder;
+    private ScrapingMonkeyTikTokMetadata scrapingMonkey;
     private final MetadataHttp http=new MetadataHttp();
     @Value("${app.v2.tiktok-enabled:false}") private boolean tikTok;
     @Value("${app.v2.apify-limit-microusd:0}") private long limit;
+    @Value("${app.v2.scrapingmonkey-enabled:false}") private boolean scrapingMonkeyEnabled;
+    @Value("${app.v2.scrapingmonkey-limit-microusd:0}") private long scrapingMonkeyLimit;
     @org.springframework.beans.factory.annotation.Autowired private VerifiedVideo verified;
     private final boolean allowYouTube;
     private final VideoSelection selection;
@@ -37,6 +40,9 @@ public class VideoSuggestions {
             semanticBudget=new ru.whattrump.newsbot.ops.BudgetLedger(db,clock,"deepseek-video",daily,monthly);
         }
     }
+
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void configureScrapingMonkey(ScrapingMonkeyTikTokMetadata metadata) { this.scrapingMonkey=metadata; }
 
     public VideoSuggestions(JdbcTemplate db,RuntimeSettings settings,VideoFinder finder,
                             @Value("${app.v2.youtube-metadata:false}") boolean allowYouTube) {
@@ -128,7 +134,7 @@ public class VideoSuggestions {
                 if (rows.isEmpty()) continue;
                 try {
                     var ranked=rank(news,queries,policy,rows);
-                    var resolved=ranked.stream().map(pick->materialize(pick)).filter(Objects::nonNull).toList();
+                    var resolved=ranked.stream().map(pick->materialize(pick,news)).filter(Objects::nonNull).toList();
                     shown.addAll(resolved);
                     if (resolved.stream().anyMatch(this::ready) || shown.size()>=3) break;
                 } catch (IllegalStateException | IllegalArgumentException unavailable) {
@@ -205,12 +211,19 @@ public class VideoSuggestions {
         return row;
     }
 
-    private VideoSelection.Pick materialize(VideoSelection.Pick pick) {
+    private VideoSelection.Pick materialize(VideoSelection.Pick pick,long news) {
         var clip=pick.clip();
         if (ready(pick) || verified==null) return pick;
         try {
             VerifiedVideo.Acquired file=switch(pick.source()) {
-                case TIKTOK -> verified.acquireTikTok(clip);
+                case TIKTOK -> {
+                    if ((!clip.downloadEnabled() || !ApprovedTikTok.directUrl(clip.downloadUrl())) && scrapingMonkeyEnabled) {
+                        if (scrapingMonkey==null || scrapingMonkeyLimit<ScrapingMonkeyTikTokMetadata.RUN_CAP_MICRO_USD)
+                            throw new java.io.IOException("ScrapingMonkey is enabled without an available metadata budget/client");
+                        clip=scrapingMonkey.enrich(clip,news);
+                    }
+                    yield verified.acquireTikTok(clip);
+                }
                 case YOUTUBE -> verified.acquireYouTube(clip,finder);
                 case LIBRARY -> throw new java.io.IOException("Library metadata did not resolve to an approved file");
             };
