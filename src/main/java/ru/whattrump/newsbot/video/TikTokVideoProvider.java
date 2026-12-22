@@ -80,6 +80,9 @@ public final class TikTokVideoProvider implements VideoProvider {
                 parse(item).ifPresent(clips::add);
             }
             return List.copyOf(clips);
+        } catch (MetadataHttp.HttpFailure failure) {
+            throw new IllegalStateException("TikTok request failed: HTTP "+failure.status()+" "+
+                    failure.errorType()+": "+failure.safeMessage());
         } catch (RuntimeException failure) {
             throw new IllegalStateException("TikTok недоступен, проверьте реестр запусков");
         }
