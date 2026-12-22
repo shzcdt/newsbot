@@ -54,6 +54,8 @@ class VideoDeliveryFlowTest {
         assertVideoSent(sent,fixture);
         assertEquals(1,db.queryForObject("SELECT count(*) FROM media_assets WHERE provider='tiktok' AND approved=0 AND preview_allowed=1",Integer.class));
         assertEquals(0,db.queryForObject("SELECT count(*) FROM media_assets WHERE provider='tiktok' AND approved=1",Integer.class));
+        assertEquals("editor preview only; public rights not established",db.queryForObject(
+                "SELECT proof FROM media_assets WHERE provider='tiktok' AND external_id='123456'",String.class));
     }
 
     @Test void emptyTikTokUrlFallsThroughToYouTubeFileAndSendsEditorVideo() throws Exception {

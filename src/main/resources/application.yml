@@ -200,3 +200,9 @@ ollama:
 logging:
   level:
     root: INFO
+
+app:
+  v2:
+    # APISmith KV video retrieval is opt-in; its API cap does not cover platform storage/transfer.
+    apify-tiktok-files: false
+    apify-tiktok-file-limit-microusd: 0

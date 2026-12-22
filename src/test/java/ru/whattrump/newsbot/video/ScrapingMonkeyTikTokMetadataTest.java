@@ -89,4 +89,20 @@ class ScrapingMonkeyTikTokMetadataTest {
         ((com.fasterxml.jackson.databind.node.ObjectNode) mismatched).put("downloadEnabled", true).put("id", "7412345678901234568");
         assertThrows(IllegalStateException.class, () -> ScrapingMonkeyTikTokMetadata.merge(selected, mismatched));
     }
+
+    @Test void keepsDownloadPermissionWhenProviderHasNoDirectUrlForAuthorizedFileProvider() throws Exception {
+        String id="7412345678901234567", source="https://www.tiktok.com/@creator/video/"+id;
+        var selected=TikTokVideoProvider.parse(json.createObjectNode().put("videoId",id)
+                .put("authorHandle","creator").put("videoUrl",source).put("durationSeconds",12)).orElseThrow();
+        JsonNode row=json.readTree("""
+                {"resultType":"video","mediaType":"video","id":"7412345678901234567",
+                 "url":"https://www.tiktok.com/@creator/video/7412345678901234567","username":"creator",
+                 "availability":"public","isPrivate":false,"isSecret":false,"durationSeconds":12,
+                 "downloadUrl":"","downloadEnabled":true}
+                """);
+        var clip=ScrapingMonkeyTikTokMetadata.merge(selected,row);
+        assertTrue(clip.downloadEnabled());
+        assertNull(clip.downloadUrl());
+        assertTrue(clip.caption().contains("ScrapingMonkey author=@creator"));
+    }
 }

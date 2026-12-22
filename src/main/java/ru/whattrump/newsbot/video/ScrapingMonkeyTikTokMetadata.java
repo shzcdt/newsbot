@@ -96,8 +96,9 @@ final class ScrapingMonkeyTikTokMetadata {
 
         String author = row.path("username").asText("");
         String downloadUrl = row.path("downloadUrl").asText("");
-        if (!author.matches("[A-Za-z0-9_.]{1,32}") || !ApprovedTikTok.directUrl(downloadUrl))
-            throw new IllegalStateException("ScrapingMonkey returned no valid direct TikTok download URL");
+        if (!author.matches("[A-Za-z0-9_.]{1,32}")
+                || (!downloadUrl.isBlank() && !ApprovedTikTok.directUrl(downloadUrl)))
+            throw new IllegalStateException("ScrapingMonkey returned invalid author or direct download URL");
         double duration = row.path("durationSeconds").asDouble(-1);
         if (!Double.isFinite(duration) || duration < 3 || duration > VideoProvider.MAX_DURATION_SECONDS)
             throw new IllegalStateException("ScrapingMonkey returned invalid video duration");
@@ -107,6 +108,6 @@ final class ScrapingMonkeyTikTokMetadata {
             views = Long.valueOf(row.path("viewsCount").asLong());
         String caption = selected.caption() + " | ScrapingMonkey author=@" + author;
         return new VideoProvider.Clip(selected.id(), caption, seconds, views, selected.hash(), selected.lastUse(),
-                selected.rightsUntil(), downloadUrl, true);
+                selected.rightsUntil(), downloadUrl.isBlank()?null:downloadUrl, true);
     }
 }

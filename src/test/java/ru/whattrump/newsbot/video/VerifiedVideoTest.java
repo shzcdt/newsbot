@@ -44,6 +44,18 @@ class VerifiedVideoTest {
         assertEquals(1,calls.get());
     }
 
+    @Test void acceptsPrimeTikTokHostOnlyForDirectHttpsDownload() throws Exception {
+        byte[] bytes={0,0,0,24,'f','t','y','p',1,2,3,4};
+        var loader=new VerifiedVideo(java.nio.file.Files.createTempDirectory("prime-cdn-test").toString(),true,true,false,
+                (url,path)->java.nio.file.Files.write(path,bytes),(payload,seconds)->seconds==12);
+        var clip=new VideoProvider.Clip("123456","https://www.tiktok.com/@demo/video/123456",12,null,null,null,null,
+                "https://v16-webapp-prime.us.tiktok.com/video/file.mp4?sig=fixture",true);
+        assertEquals(new ru.whattrump.newsbot.store.MediaSnapshot("video",bytes).sha256(),loader.acquireTikTok(clip).hash());
+        var lookalike=new VideoProvider.Clip("123457","https://www.tiktok.com/@demo/video/123457",12,null,null,null,null,
+                "https://v16-webapp-prime.us.tiktok.com.attacker.example/file.mp4",true);
+        assertThrows(java.io.IOException.class,()->loader.acquireTikTok(lookalike));
+    }
+
     @Test void youtubeFallbackCanAcquireAFileOnlyWhenOwnerPolicyIsEnabled(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         byte[] bytes={0,0,0,24,'f','t','y','p',5,6,7,8};
         var finder=new VideoFinder(null) {

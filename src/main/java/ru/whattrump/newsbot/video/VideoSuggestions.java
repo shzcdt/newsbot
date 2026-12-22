@@ -17,11 +17,14 @@ public class VideoSuggestions {
     private final RuntimeSettings settings;
     private final VideoFinder finder;
     private ScrapingMonkeyTikTokMetadata scrapingMonkey;
+    private ApifyTikTokFileProvider apifyTikTokFileProvider;
     private final MetadataHttp http=new MetadataHttp();
     @Value("${app.v2.tiktok-enabled:false}") private boolean tikTok;
     @Value("${app.v2.apify-limit-microusd:0}") private long limit;
     @Value("${app.v2.scrapingmonkey-enabled:false}") private boolean scrapingMonkeyEnabled;
     @Value("${app.v2.scrapingmonkey-limit-microusd:0}") private long scrapingMonkeyLimit;
+    @Value("${app.v2.apify-tiktok-files:false}") private boolean apifyTikTokFilesEnabled;
+    @Value("${app.v2.apify-tiktok-file-limit-microusd:0}") private long apifyTikTokFileLimit;
     @org.springframework.beans.factory.annotation.Autowired private VerifiedVideo verified;
     private final boolean allowYouTube;
     private final VideoSelection selection;
@@ -43,6 +46,9 @@ public class VideoSuggestions {
 
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     void configureScrapingMonkey(ScrapingMonkeyTikTokMetadata metadata) { this.scrapingMonkey=metadata; }
+
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void configureApifyTikTokFileProvider(ApifyTikTokFileProvider provider) { this.apifyTikTokFileProvider=provider; }
 
     public VideoSuggestions(JdbcTemplate db,RuntimeSettings settings,VideoFinder finder,
                             @Value("${app.v2.youtube-metadata:false}") boolean allowYouTube) {
@@ -222,6 +228,10 @@ public class VideoSuggestions {
                             throw new java.io.IOException("ScrapingMonkey is enabled without an available metadata budget/client");
                         clip=scrapingMonkey.enrich(clip,news);
                     }
+                    if (ApprovedTikTok.directUrl(clip.downloadUrl())) yield verified.acquireTikTok(clip);
+                    if (apifyTikTokFilesEnabled && apifyTikTokFileLimit>=ApifyTikTokFileProvider.RUN_CAP_MICRO_USD
+                            && apifyTikTokFileProvider!=null)
+                        yield apifyTikTokFileProvider.acquire(clip,news,verified);
                     yield verified.acquireTikTok(clip);
                 }
                 case YOUTUBE -> verified.acquireYouTube(clip,finder);
@@ -238,7 +248,7 @@ public class VideoSuggestions {
                         preview_until=CASE WHEN media_assets.approved=1 THEN 0 ELSE excluded.preview_until END
                     WHERE media_assets.approved=0
                     """,pick.source().name().toLowerCase(Locale.ROOT),clip.id(),clip.caption(),clip.caption().toLowerCase(Locale.ROOT),
-                    file.seconds(),clip.views(),file.hash(),"owner-confirmed written source permission; editor-preview only",until);
+                    file.seconds(),clip.views(),file.hash(),"editor preview only; public rights not established",until);
             var cached=new VideoProvider.Clip(clip.id(),clip.caption(),file.seconds(),clip.views(),file.hash(),null,
                     file.previewUntil(),clip.downloadUrl(),clip.downloadEnabled());
             return new VideoSelection.Pick(pick.source(),cached,pick.score());

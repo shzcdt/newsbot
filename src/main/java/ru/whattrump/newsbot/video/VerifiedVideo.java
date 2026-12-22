@@ -66,6 +66,28 @@ public class VerifiedVideo {
         } finally { removeTemp(temp); }
     }
 
+    Acquired acquireApifyTikTok(VideoProvider.Clip clip,byte[] payload,String mimeType,String expectedSha256,
+                                 long expectedBytes,int seconds) throws IOException {
+        if (!download || !preview) throw new IOException("TikTok file download/editor preview is disabled by policy");
+        if (directory==null) throw new IOException("Approved media directory is not configured");
+        if (!ApprovedTikTok.sourceMatchesClip(clip) || !clip.downloadEnabled()
+                || clip.caption()==null || !clip.caption().contains("ScrapingMonkey author=@"))
+            throw new IOException("TikTok provider permission or source identity is not verified");
+        if (!"video/mp4".equalsIgnoreCase(mimeType)) throw new IOException("Apify file MIME type is not video/mp4");
+        if (payload==null || expectedBytes<1 || expectedBytes>45L*1024*1024 || payload.length!=expectedBytes)
+            throw new IOException("Apify MP4 size metadata mismatch");
+        var snapshot=new MediaSnapshot("video",payload);
+        if (expectedSha256==null || !expectedSha256.matches("[a-f0-9]{64}")
+                || !snapshot.sha256().equals(expectedSha256)) throw new IOException("Apify MP4 SHA-256 mismatch");
+        Files.createDirectories(directory);
+        Path temp=Files.createTempDirectory(directory,".apify-incoming-");
+        try {
+            Path file=temp.resolve("download.mp4");
+            Files.write(file,snapshot.payload());
+            return store(file,seconds);
+        } finally { removeTemp(temp); }
+    }
+
     public Acquired acquireYouTube(VideoProvider.Clip clip,VideoFinder finder) throws IOException {
         if (!preview) throw new IOException("YouTube editor preview is disabled by policy");
         if (!youtubeDownload) throw new IOException("YouTube file acquisition is disabled by policy");
@@ -100,7 +122,8 @@ public class VerifiedVideo {
             var uri=java.net.URI.create(value);
             String host=uri.getHost();
             return "https".equalsIgnoreCase(uri.getScheme()) && host!=null &&
-                    (host.equals("v16-webapp.tiktok.com") || host.endsWith(".tiktokcdn.com")) &&
+                    (host.equals("v16-webapp.tiktok.com") || host.equals("v16-webapp-prime.us.tiktok.com") ||
+                            host.endsWith(".tiktokcdn.com")) &&
                     uri.getUserInfo()==null && uri.getFragment()==null;
         } catch (IllegalArgumentException invalid) { return false; }
     }

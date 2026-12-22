@@ -8,6 +8,13 @@ import ru.whattrump.newsbot.store.MediaSnapshot;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ApprovedTikTokTest {
+    @Test void acceptsDocumentedTikTokPrimeCdnHostWithoutWideningOtherHosts() {
+        assertTrue(ApprovedTikTok.directUrl("https://v16-webapp-prime.us.tiktok.com/video/file.mp4?sig=fixture"));
+        assertFalse(ApprovedTikTok.directUrl("https://v16-webapp-prime.us.tiktok.com.attacker.example/file.mp4"));
+        assertFalse(ApprovedTikTok.directUrl("http://v16-webapp-prime.us.tiktok.com/file.mp4"));
+        assertFalse(ApprovedTikTok.directUrl("https://user@v16-webapp-prime.us.tiktok.com/file.mp4"));
+    }
+
     @Test void verifiedBytesOnly(@TempDir Path dir) throws Exception {
         byte[] bytes={1,2,3};
         String hash=new MediaSnapshot("video",bytes).sha256();

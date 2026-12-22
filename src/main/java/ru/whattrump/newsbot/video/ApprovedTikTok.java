@@ -42,7 +42,8 @@ final class ApprovedTikTok {
             var uri=java.net.URI.create(value);
             String host=uri.getHost();
             return "https".equalsIgnoreCase(uri.getScheme()) && host!=null &&
-                    (host.equals("v16-webapp.tiktok.com") || host.endsWith(".tiktokcdn.com")) &&
+                    (host.equals("v16-webapp.tiktok.com") || host.equals("v16-webapp-prime.us.tiktok.com") ||
+                            host.endsWith(".tiktokcdn.com")) &&
                     uri.getUserInfo()==null && uri.getFragment()==null;
         } catch (IllegalArgumentException invalid) { return false; }
     }
@@ -63,7 +64,7 @@ final class ApprovedTikTok {
             var response=client.send(request,java.net.http.HttpResponse.BodyHandlers.ofInputStream());
             if (response.statusCode()!=200) {
                 response.body().close();
-                throw new IOException("Direct MP4 response was not HTTP 200");
+                throw new IOException("Direct MP4 response was HTTP "+response.statusCode());
             }
             long declared=response.headers().firstValueAsLong("Content-Length").orElse(-1);
             if (declared>45L*1024*1024) {
