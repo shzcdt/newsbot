@@ -1,0 +1,27 @@
+package ru.whattrump.newsbot.video;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.*;
+import java.io.IOException;
+import ru.whattrump.newsbot.store.MediaSnapshot;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ApprovedTikTokTest {
+    @Test void verifiedBytesOnly(@TempDir Path dir) throws Exception {
+        byte[] bytes={1,2,3};
+        String hash=new MediaSnapshot("video",bytes).sha256();
+        var clip=new VideoProvider.Clip("12345","https://www.tiktok.com/@demo/video/12345 | test",
+                5,null,hash,null,java.time.Instant.now().plusSeconds(120));
+        var target=dir.resolve(hash+".mp4");
+        assertThrows(IOException.class,()->ApprovedTikTok.cache(clip,dir,(url,p)->Files.write(p,new byte[]{9}),(b,s)->true));
+        assertFalse(Files.exists(target));
+        assertThrows(IOException.class,()->ApprovedTikTok.cache(clip,dir,(url,p)->Files.write(p,bytes),(b,s)->false));
+        assertFalse(Files.exists(target));
+        var other=new VideoProvider.Clip("12346",clip.caption(),5,null,hash,null,clip.rightsUntil());
+        assertThrows(IOException.class,()->ApprovedTikTok.cache(other,dir,(url,p)->fail(),(b,s)->true));
+        ApprovedTikTok.cache(clip,dir,(url,p)->Files.write(p,bytes),(b,s)->true);
+        ApprovedTikTok.cache(clip,dir,(url,p)->fail(),(b,s)->true);
+        assertArrayEquals(bytes,Files.readAllBytes(target));
+    }
+}

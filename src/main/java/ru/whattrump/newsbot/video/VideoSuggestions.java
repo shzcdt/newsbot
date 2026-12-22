@@ -1,0 +1,319 @@
+package ru.whattrump.newsbot.video;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ru.whattrump.newsbot.ops.RuntimeSettings;
+import ru.whattrump.newsbot.ranking.Policies;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.*;
+
+@Service
+public class VideoSuggestions {
+    public record Suggestion(String version,int position,String source,String asset,String caption,int score,String url,boolean attachable) {}
+    private final JdbcTemplate db;
+    private final RuntimeSettings settings;
+    private final MetadataHttp http=new MetadataHttp();
+    @Value("${app.v2.tiktok-enabled:false}") private boolean tikTok;
+    @Value("${app.v2.apify-limit-microusd:0}") private long limit;
+    @org.springframework.beans.factory.annotation.Autowired private VerifiedVideo verified;
+    private final boolean allowYouTube;
+    private final VideoSelection selection;
+    private final Clock clock;
+    @Value("${app.pilot.tiktok-replay:}") private String replay;
+    private BatchVideoRanker semantic;
+    private ru.whattrump.newsbot.ops.BudgetLedger semanticBudget;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureSemantic(BatchVideoRanker ranker,
+            @Value("${app.v2.video-semantic:false}") boolean enabled,
+            @Value("${app.v2.video-daily-microusd:0}") long daily,
+            @Value("${app.v2.video-monthly-microusd:0}") long monthly) {
+        if (enabled && daily>0 && monthly>0) {
+            semantic=ranker;
+            semanticBudget=new ru.whattrump.newsbot.ops.BudgetLedger(db,clock,"deepseek-video",daily,monthly);
+        }
+    }
+
+    public VideoSuggestions(JdbcTemplate db,RuntimeSettings settings,VideoFinder finder,
+                            @Value("${app.v2.youtube-metadata:false}") boolean allowYouTube) {
+        this.db=db;
+        this.settings=settings;
+
+        this.allowYouTube=allowYouTube;
+        this.clock=Clock.systemUTC();
+        this.selection=new VideoSelection(clock);
+    }
+
+    public void prepare(long news,AssociationV41 assessment,String headline) {
+        List<String> queries=assessment.queries(headline).stream().limit(3).toList();
+        var providers=new ArrayList<VideoProvider>();
+        providers.add(new MediaLibrary(db,clock));
+        var external=new ArrayList<VideoProvider>();
+        if (replay!=null && !replay.isBlank()) {
+            if (!settings.validPilot()) throw new IllegalStateException("Запись поиска разрешена только в пилоте");
+            external.add(new VideoProvider() {
+                public Source source() { return Source.TIKTOK; }
+                public List<Clip> search(String phrase) {
+                    var path=java.nio.file.Path.of(replay);
+                    try {
+                        if (java.nio.file.Files.size(path)>2_000_000) throw new IllegalStateException();
+                        var items=new com.fasterxml.jackson.databind.ObjectMapper().readTree(path.toFile()).path("items");
+                        if (!items.isArray()) throw new IllegalStateException();
+                        var clips=new ArrayList<Clip>();
+                        for (var item:items) TikTokVideoProvider.parse(item).ifPresent(clips::add);
+                        return clips.stream().limit(10).toList();
+                    } catch (java.io.IOException error) {
+                        throw new IllegalStateException("Не удалось прочитать запись поиска");
+                    }
+                }
+            });
+        } else if (tikTok && limit>=50_000 && limit<=100000)
+            external.add(new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,limit));
+        if (allowYouTube) external.add(new YouTubeDataProvider(http,System.getenv("YOUTUBE_API_KEY")));
+        if ("youtube".equals(settings.get("video.first"))) Collections.reverse(external);
+        if (replay!=null && !replay.isBlank()) providers.addAll(0,external);
+        else providers.addAll(external);
+        var mechanisms=new HashMap<String,String>();
+        for (var idea:assessment.ideas()) {
+            for (var language:List.of(idea.en(),idea.ru())) {
+                for (String phrase:language) mechanisms.put(phrase.strip().toLowerCase(Locale.ROOT),idea.mechanism());
+            }
+        }
+        save(news,queries,providers,policy(),mechanisms);
+    }
+
+    private Policies.Policy policy() {
+        var base = "video-v2".equals(settings.get("ranker.video.policy")) ? Policies.VIDEO2 : Policies.VIDEO1;
+        int threshold=ru.whattrump.newsbot.ranking.NewsAssessment.threshold(settings,"ranker.video.threshold",base.threshold());
+        return new Policies.Policy(base.id(),base.weights(),threshold);
+    }
+
+    private String policyKey(Policies.Policy policy) { return policy.id()+"/"+policy.threshold(); }
+
+    void save(long news,List<String> queries,List<VideoProvider> providers,Policies.Policy policy) {
+        save(news,queries,providers,policy,Map.of());
+    }
+
+    private void save(long news,List<String> queries,List<VideoProvider> providers,Policies.Policy policy,
+                      Map<String,String> mechanisms) {
+        var provenance=new HashMap<String,String>();
+        var shown=new ArrayList<VideoSelection.Pick>();
+        int remaining=12;
+        var seen=new HashSet<String>();
+        var hashes=new HashSet<String>();
+        for (var provider:providers) {
+            if (remaining==0) break;
+            int capacity=remaining;
+            if (provider.source()==VideoProvider.Source.LIBRARY && providers.size()>1) capacity=Math.min(4,remaining);
+            else if (provider!=providers.getLast()) capacity=Math.min(6,remaining);
+            int attempts=provider.source()==VideoProvider.Source.YOUTUBE?2:3;
+            int left=capacity;
+            int attemptsLeft=Math.min(attempts,queries.size());
+            for (String phrase:queries.stream().distinct().limit(attempts).toList()) {
+                if (left==0) break;
+                var limits=new VideoSelection.Limits(1,1,1,Math.ceilDiv(left,Math.max(1,attemptsLeft--)),3,30);
+                var rows=selection.collect(List.of(provider),List.of(phrase),limits).stream()
+                        .filter(row->seen.add(row.key())).map(this::authorize).filter(Objects::nonNull)
+                        .filter(row->row.clip().hash()==null || hashes.add(row.clip().hash())).toList();
+                for (var row:rows) {
+                    String mechanism=mechanisms.getOrDefault(phrase,"");
+                    provenance.put(row.key(),phrase+(mechanism.isBlank()?"":" / "+mechanism));
+                }
+                left-=rows.size();
+                if (rows.isEmpty()) continue;
+                try {
+                    var ranked=rank(news,queries,policy,rows);
+                    shown.addAll(ranked);
+                    if (ranked.stream().anyMatch(this::ready) || shown.size()>=3) break;
+                } catch (IllegalStateException | IllegalArgumentException unavailable) {
+                    org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
+                            .warn("Ранжирование видео #{}: {}",news,
+                                    ru.whattrump.newsbot.llm.StructuredOutput.diagnostic(unavailable));
+                    break;
+                }
+            }
+            remaining-=capacity-left;
+            if (shown.stream().anyMatch(this::ready)) break;
+        }
+        shown.sort(Comparator.comparing(this::ready).reversed()
+                .thenComparing(Comparator.comparingInt(VideoSelection.Pick::score).reversed()));
+        if (shown.size()>3) shown.subList(3,shown.size()).clear();
+        String version=UUID.randomUUID().toString();
+        new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(
+                        Objects.requireNonNull(db.getDataSource()))).executeWithoutResult(status -> {
+            db.update("INSERT INTO video_lists VALUES (?,?,?,?)",version,news,policyKey(policy),clock.millis());
+            int position=0;
+            for (var pick : shown) {
+                var clip=pick.clip();
+                String context=provenance.get(pick.source()+"/"+clip.id());
+                String label=clip.caption()+" | Поиск: "+context;
+                db.update("INSERT INTO video_options VALUES(?,?,?,?,?,?,?)",version,++position,
+                        pick.source().name(),clip.id(),label,pick.score(),clip.rightsUntil()==null?0:clip.rightsUntil().toEpochMilli());
+            }
+            db.update("""
+                    INSERT INTO video_list_heads VALUES (?,?)
+                    ON CONFLICT(news_id) DO UPDATE SET version=excluded.version
+                    """,news,version);
+        });
+    }
+
+    private boolean ready(VideoSelection.Pick pick) {
+        var clip=pick.clip();
+        return clip.hash()!=null && clip.rightsUntil()!=null && clip.rightsUntil().isAfter(clock.instant());
+    }
+
+    private VideoSelection.Metadata authorize(VideoSelection.Metadata row) {
+        var clip=row.clip();
+        if (row.source()!=VideoProvider.Source.LIBRARY) {
+            var match=db.query("""
+                SELECT a.hash,a.seconds,a.rights_until,(SELECT max(at) FROM media_usage WHERE asset=a.id)
+                FROM media_assets a WHERE provider=? AND external_id=? AND approved=1 AND rights_until>?
+                """,(rs,i)->new VideoProvider.Clip(clip.id(),clip.caption(),rs.getInt(2),clip.views(),rs.getString(1),
+                        Instant.ofEpochMilli(rs.getLong(4)),Instant.ofEpochMilli(rs.getLong(3))),
+                    row.source().name().toLowerCase(Locale.ROOT),clip.id(),clock.millis());
+            if (match.isEmpty()) return row;
+            row=new VideoSelection.Metadata(row.source(),match.getFirst());
+        }
+        var approved=row.clip();
+        if (approved.lastUse()!=null && approved.lastUse().plusSeconds(30L*86400).isAfter(clock.instant())) return null;
+        if (verified!=null) {
+            try {
+                if (row.source()==VideoProvider.Source.TIKTOK && (replay==null || replay.isBlank()))
+                    verified.ensureTikTok(approved);
+                verified.load(approved.hash(),approved.seconds());
+            }
+            catch (java.io.IOException | IllegalArgumentException missing) { return null; }
+        }
+        return row;
+    }
+
+    private List<VideoSelection.Pick> rank(long news,List<String> queries,Policies.Policy policy,
+                                           List<VideoSelection.Metadata> rows) {
+        Map<String,VideoSelection.Rating> ratings=new HashMap<>();
+        if (semantic==null) {
+            for (var row:rows) ratings.put(row.key(),rating(queries,row.clip(),policy));
+        } else {
+            var fingerprint=ru.whattrump.newsbot.util.HashUtil.sha256(rows.toString());
+            var context=db.queryForList("SELECT title FROM news WHERE id=?",String.class,news);
+            ratings.putAll(semantic.rank("news/"+news+"/"+policyKey(policy)+"/"+fingerprint,
+                    String.join(" ",context)+" / "+String.join(" / ",queries),
+                    rows.stream().map(m -> new BatchVideoRanker.Candidate(m.key(),
+                            m.clip().caption().substring(0,Math.min(450,m.clip().caption().length())),
+                            m.clip().seconds(),m.clip().views())).toList(),policy,semanticBudget));
+        }
+        return rows.stream().filter(m->ratings.containsKey(m.key()) && ratings.get(m.key()).confidence()>=.6)
+                .map(m->new VideoSelection.Pick(m.source(),m.clip(),policy.hundredths(ratings.get(m.key()).scores())))
+                .filter(p->p.score()>=policy.threshold()*100).toList();
+    }
+
+    /** Local screening from wording and duration. No inference about unobserved content. */
+    private VideoSelection.Rating rating(List<String> queries,VideoProvider.Clip clip,Policies.Policy policy) {
+        var caption=words(clip.caption());
+        double overlap=queries.stream().map(VideoSuggestions::words).filter(x->!x.isEmpty())
+                .mapToDouble(q -> (double)q.stream().filter(caption::contains).count()/q.size()).max().orElse(0);
+        int score=(int)(overlap*100);
+        Map<String,Integer> scores=new HashMap<>();
+        policy.weights().keySet().forEach(k -> scores.put(k, switch(k) {
+            case "association" -> score;
+            case "format","practical" -> clip.seconds()<=60?85:55;
+            case "popularity","surprise","emotion","humor" -> 50;
+            default -> 50;
+        }));
+        return new VideoSelection.Rating(overlap,scores);
+    }
+
+    private static Set<String> words(String text) {
+        return new HashSet<>(List.of(text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").strip().split(" ")));
+    }
+
+    public List<Suggestion> find(long draft) {
+        return db.query("""
+                SELECT s.version,s.position,s.source,s.asset,s.caption,s.score,
+                   EXISTS (SELECT 1 FROM media_assets a WHERE a.approved=1 AND a.rights_until>? AND a.hash IS NOT NULL
+                      AND ((s.source='LIBRARY' AND CAST(a.id AS TEXT)=s.asset)
+                           OR (s.source IN ('TIKTOK','YOUTUBE') AND a.provider=lower(s.source) AND a.external_id=s.asset))) AS attachable
+                FROM video_options s JOIN video_list_heads h ON h.version=s.version
+                JOIN video_lists l ON l.version=h.version JOIN drafts d ON d.news_id=h.news_id
+                WHERE d.id=? AND l.policy=? AND d.status='sent'
+                  AND (s.source IN ('TIKTOK','YOUTUBE') OR (s.rights_until>? AND EXISTS (
+                      SELECT 1 FROM media_assets a WHERE CAST(a.id AS TEXT)=s.asset AND a.approved=1 AND a.rights_until>?)))
+                ORDER BY s.position
+                """,(rs,i)->{
+            String source=rs.getString("source"), asset=rs.getString("asset");
+            String url="YOUTUBE".equals(source) && asset.matches("[A-Za-z0-9_-]{11}")
+                    ? "https://www.youtube.com/watch?v="+asset : null;
+            if ("TIKTOK".equals(source) && asset.matches("[0-9]{5,24}")) {
+                String candidate=rs.getString("caption").split(" ",2)[0];
+                if (candidate.matches("https://www[.]tiktok[.]com/@[A-Za-z0-9_.]{1,32}/video/"+asset)) url=candidate;
+            }
+            return new Suggestion(rs.getString("version"),rs.getInt("position"),source,asset,rs.getString("caption"),rs.getInt("score"),url,rs.getBoolean("attachable"));
+        },clock.millis(),draft,policyKey(policy()),clock.millis(),clock.millis());
+    }
+
+    public record Asset(long id,int position,String hash,int seconds,String version) {}
+
+    public Optional<Asset> nextAsset(long draft) { return assets(draft).stream().findFirst(); }
+
+    public List<Asset> assets(long draft) {
+        return db.query("""
+                SELECT a.id,s.position,a.hash,a.seconds,s.version FROM video_options s
+                JOIN video_list_heads h ON h.version=s.version JOIN video_lists l ON l.version=h.version
+                JOIN drafts d ON d.news_id=h.news_id
+                JOIN media_assets a ON ((s.source='LIBRARY' AND CAST(a.id AS TEXT)=s.asset)
+                      OR (s.source IN ('TIKTOK','YOUTUBE') AND a.provider=lower(s.source) AND a.external_id=s.asset))
+                WHERE d.id=? AND l.policy=? AND d.status IN ('new','sent') AND a.approved=1 AND a.rights_until>? AND s.rights_until>?
+                    AND a.hash IS NOT NULL AND s.position>coalesce(
+                         (SELECT position FROM draft_media_choice WHERE draft_id=d.id AND list_version=s.version),0)
+                    AND NOT EXISTS (SELECT 1 FROM editorial_events
+                            WHERE action='MEME_REJECT/'||d.id||'/'||s.version||'/'||s.position)
+                ORDER BY s.position LIMIT 3
+                """,(rs,i)->new Asset(rs.getLong(1),rs.getInt(2),rs.getString(3),rs.getInt(4),rs.getString(5)),
+                draft,policyKey(policy()),clock.millis(),clock.millis());
+    }
+
+    public Optional<Asset> currentAsset(long draft) {
+        return db.query("""
+                SELECT a.id,dc.position,a.hash,a.seconds,dc.list_version FROM draft_media_choice dc
+                JOIN media_assets a ON a.id=dc.asset_id WHERE dc.draft_id=? AND approved=1
+                AND rights_until>? AND a.hash=dc.sha256
+                """,(rs,i)->new Asset(rs.getLong(1),rs.getInt(2),rs.getString(3),rs.getInt(4),rs.getString(5)),
+                draft,clock.millis()).stream().findFirst();
+    }
+
+    public Optional<Integer> currentPosition(long draft) {
+        return db.queryForList("SELECT position FROM draft_media_choice WHERE draft_id=?",Integer.class,draft)
+                .stream().findFirst();
+    }
+
+    @Transactional
+    public boolean feedback(long draft,int position,boolean approve,String reason) {
+        return feedback(draft,position,approve,reason,null);
+    }
+
+    @Transactional
+    public boolean feedback(long draft,int position,boolean approve,String reason,String version) {
+        if (reason!=null && reason.length()>300) throw new IllegalArgumentException("До 300 символов причины");
+        String decision=approve?"MEME_APPROVE":"MEME_REJECT";
+        return db.update("""
+                INSERT INTO editorial_events(action,cluster,body,kind,asset,reason,at)
+                SELECT ?||'/'||d.id||'/'||s.version||'/'||s.position,
+                  coalesce(nullif(n.hash,''),'news/'||n.id),
+                  substr(coalesce(n.title,''),1,80)||' / '||substr(s.caption,instr(s.caption,' | Поиск: '),140)
+                    ||' / '||substr(s.caption,1,300),?,s.source||'/'||s.asset,?,?
+                FROM video_options s JOIN video_lists l ON l.version=s.version
+                JOIN drafts d ON d.news_id=l.news_id JOIN news n ON n.id=l.news_id
+                WHERE d.id=? AND d.status='sent' AND s.position=? AND s.rights_until>?
+                  AND s.version=coalesce(?,(SELECT version FROM video_list_heads WHERE news_id=n.id))
+                  AND (? IS NOT NULL OR l.policy=?)
+                  AND EXISTS (SELECT 1 FROM media_assets a WHERE a.approved=1 AND a.rights_until>?
+                    AND ((s.source='LIBRARY' AND CAST(a.id AS TEXT)=s.asset)
+                         OR (s.source IN ('TIKTOK','YOUTUBE') AND a.provider=lower(s.source) AND a.external_id=s.asset)))
+                ON CONFLICT(action) DO NOTHING
+                """,decision,decision,reason,clock.millis(),draft,position,clock.millis(),
+                version,version,policyKey(policy()),clock.millis())==1;
+    }
+}

@@ -1,0 +1,90 @@
+package ru.whattrump.newsbot.video;
+
+import ru.whattrump.newsbot.llm.StructuredOutput;
+import java.util.*;
+import java.util.regex.Pattern;
+
+public record AssociationV41(String event,String conflict,String emotion,String unusual,String scenario,List<Idea> ideas) {
+    private static final Set<String> RISKS = Set.of("news","paraphrase","generic","no_scene","duplicate","emotion","inappropriate");
+    private static final Set<String> GENERIC = Set.of("funny meme","funny reaction","reaction meme","смешной мем","смешная реакция");
+    private static final Pattern NEWS = Pattern.compile("\\b(news|breaking|reportage|press conference|новости|репортаж\\w*|пресс конференци\\w*)\\b");
+    private static final Pattern REACTION = Pattern.compile("\\b(meme|sketch|reaction|comedy|parody|мем\\w*|скетч\\w*|реакци\\w*|комеди\\w*)\\b");
+
+    public record Idea(String mechanism,String scene,String reference,String link,List<String> ru,List<String> en,
+                       int literal,int humor,int search,List<String> risks,String verdict) {}
+
+    public static AssociationV41 parse(String json) {
+        var result=StructuredOutput.decode(json,AssociationV41.class);
+        if (result.ideas().size()!=3) throw new IllegalArgumentException("Ожидаются три идеи");
+        for (String value : List.of(result.event(),result.conflict(),result.emotion(),result.unusual(),result.scenario()))
+            requireText(value);
+        for (var idea : result.ideas()) {
+            if (idea==null) throw new IllegalArgumentException("Пустая идея");
+            requireText(idea.scene());
+            requireText(idea.mechanism());
+            requireText(idea.link());
+            if (!Set.of("hypothetical","cultural").contains(idea.reference()) ||
+                    !Set.of("keep","reject").contains(idea.verdict()) ||
+                    idea.risks().stream().anyMatch(x -> x==null || !RISKS.contains(x)))
+                throw new IllegalArgumentException("Недопустимый атрибут идеи");
+            for (int score : new int[]{idea.literal(),idea.humor(),idea.search()})
+                if (score<0 || score>100) throw new IllegalArgumentException("Балл вне диапазона");
+            validateQueries(idea.ru(),"[а-яё]");
+            validateQueries(idea.en(),"[a-z]");
+        }
+        return result;
+    }
+
+    private static void validateQueries(List<String> queries,String letters) {
+        if (queries.isEmpty() || queries.size()>2) throw new IllegalArgumentException("Размер списка запросов");
+        for (String q : queries) {
+            requireText(q);
+            if (q.length()>100 || q.contains("://") || !Pattern.compile(letters).matcher(normalize(q)).find())
+                throw new IllegalArgumentException("Некорректная поисковая фраза");
+        }
+    }
+
+    public List<String> queries(String headline) {
+        Set<String> used=new LinkedHashSet<>();
+        List<Set<String>> seenScenes=new ArrayList<>();
+        for (var idea : ideas.stream().sorted(Comparator.comparingInt(Idea::search).reversed()).toList()) {
+            var scene=tokens(idea.scene());
+            boolean duplicate=seenScenes.stream().anyMatch(previous -> similarity(scene,previous)>.7);
+            seenScenes.add(scene);
+            if (duplicate || scene.size()<4 || idea.literal()>=65 || idea.search()<50 ||
+                    !idea.verdict().equals("keep") || !idea.risks().isEmpty()) continue;
+            var phrases=new ArrayList<String>();
+            for (var language : List.of(idea.ru(),idea.en())) {
+                String candidate=language.stream().filter(q->usable(q,headline)).map(AssociationV41::normalize)
+                        .filter(q->!used.contains(q)).findFirst().orElse(null);
+                if (candidate!=null) phrases.add(candidate);
+            }
+            if (phrases.size()==2) used.addAll(phrases);
+        }
+        return List.copyOf(used);
+    }
+
+    private static boolean usable(String query,String headline) {
+        String q=normalize(query);
+        if (tokens(q).size()<3 || GENERIC.contains(q)) return false;
+        return REACTION.matcher(q).find() || (!NEWS.matcher(q).find() && !normalize(headline).contains(q)
+                && tokens(q).stream().filter(tokens(headline)::contains).count() < tokens(q).size()*.7);
+    }
+
+    private static double similarity(Set<String> a,Set<String> b) {
+        long common=a.stream().filter(b::contains).count();
+        return a.isEmpty() && b.isEmpty() ? 1 : (double)common/(a.size()+b.size()-common);
+    }
+
+    private static Set<String> tokens(String text) {
+        return new HashSet<>(List.of(normalize(text).split(" ")));
+    }
+
+    private static String normalize(String text) {
+        return Objects.toString(text,"").toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").strip();
+    }
+
+    private static void requireText(String value) {
+        if (value==null || value.isBlank() || value.length()>500) throw new IllegalArgumentException("Некорректное поле");
+    }
+}
