@@ -26,4 +26,22 @@ class LibraryTest {
         library.revoke(1);
         assertTrue(library.search("рынок").isEmpty());
     }
+    @Test
+    void matchesWordsAndBuildsBoundedFallback(@TempDir Path temp) {
+        var db=new JdbcTemplate(new DriverManagerDataSource("jdbc:sqlite:"+temp.resolve("db")));
+        db.execute("CREATE TABLE drafts(id INTEGER PRIMARY KEY)");
+        new SchemaMigrator(db).migrate();
+        var library=new MediaLibrary(db,Clock.fixed(Instant.EPOCH,ZoneOffset.UTC));
+        for (int i=0;i<8;i++) {
+            var clip=new VideoProvider.Clip("asset"+i,i==7?"Принтер ожил":"Фоновая сцена",15,
+                    null,"hash"+i,null,Instant.EPOCH.plusSeconds(60));
+            library.approve("local",clip,i==7?"бумага офис":"кошка","fixture");
+        }
+        assertEquals("8",library.search("мем принтер офис").getFirst().id());
+        assertTrue(library.search("биржевой брокер").isEmpty());
+        assertEquals(6,library.fallback(java.util.List.of("биржевой брокер")).size());
+        assertEquals("8",library.fallback(java.util.List.of("бумага принтер")).getFirst().id());
+        library.revoke(8);
+        assertTrue(library.search("принтер офис").isEmpty());
+    }
 }

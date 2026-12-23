@@ -157,6 +157,23 @@ public class VideoSuggestions {
                 }
                 continue;
             }
+            if (provider instanceof MediaLibrary library && semantic!=null) {
+                var rows=new ArrayList<VideoSelection.Metadata>();
+                for (var clip:library.fallback(queries)) {
+                    var row=authorize(new VideoSelection.Metadata(provider.source(),clip));
+                    if (row==null || !seen.add(row.key()) || !hashes.add(clip.hash())) continue;
+                    rows.add(row);
+                    provenance.put(row.key(),"разрешённая медиатека");
+                }
+                try {
+                    shown.addAll(rank(news,queries,policy,rows));
+                    if (shown.stream().anyMatch(this::ready)) break;
+                } catch (IllegalStateException | IllegalArgumentException unavailable) {
+                    org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class).warn("Пакет медиатеки #{}: {}",news,
+                            ru.whattrump.newsbot.llm.StructuredOutput.diagnostic(unavailable));
+                }
+                continue;
+            }
             int capacity=remaining;
             if (provider.source()==VideoProvider.Source.LIBRARY && providers.size()>1) capacity=Math.min(4,remaining);
             else if (provider!=providers.getLast()) capacity=Math.min(6,remaining);

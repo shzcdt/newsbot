@@ -75,7 +75,7 @@ public record AssociationV41(String event,String conflict,String emotion,String 
                         && (REACTION.matcher(q).find() || (!NEWS.matcher(q).find() && !normalize(headline).contains(q)))) result.add(q);
             }
         }
-        return result.stream().limit(5).toList();
+        return result.stream().sorted(Comparator.comparingInt(q->tokens(q).size())).limit(5).toList();
     }
 
     private static boolean usable(String query,String headline) {

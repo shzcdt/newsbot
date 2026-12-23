@@ -31,7 +31,7 @@ class AssociationPipelineTest {
         db.update("INSERT INTO drafts(id,news_id,status) VALUES(7,5,'sent')");
         var clock=Clock.systemUTC();
         var library=new MediaLibrary(db,clock);
-        library.approve("local",new VideoProvider.Clip("example","очередь за справкой скетч",10,null,null,null,
+        library.approve("local",new VideoProvider.Clip("example","очередь за справкой скетч",10,null,"fixture-hash",null,
                 clock.instant().plusSeconds(1000)),"очередь за справкой скетч","разрешённая фикстура");
         var json=new ObjectMapper();
         var scene=new AssociationV41.Idea("бюрократия","Посетитель снова приносит справку к закрывшемуся окну",

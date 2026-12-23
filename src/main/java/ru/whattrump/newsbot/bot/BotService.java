@@ -230,6 +230,10 @@ public class BotService {
                     .supportsStreaming(true);
             if (kb != null) upload.replyMarkup(kb);
             resp = execute(upload);
+            if (resp!=null && resp.isOk() && resp.message()!=null && resp.message().video()!=null) {
+                log.info("Telegram подтвердил SendVideo: черновик #{}, message_id={}, sha256={}",
+                        d.getId(),resp.message().messageId(),snapshot.sha256());
+            }
         }
 
         if (resp != null && resp.isOk()) {
