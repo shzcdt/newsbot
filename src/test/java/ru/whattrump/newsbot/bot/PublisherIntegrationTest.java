@@ -298,23 +298,25 @@ class PublisherIntegrationTest {
     }
 
     @Test void videoButtonsRotateTokenAndRespectRejection() throws Exception {
-        var video=new MediaSnapshot("video",new byte[]{7,5,3});
+        var files=java.util.List.of(new MediaSnapshot("video",new byte[]{71,51,31}),
+                new MediaSnapshot("video",new byte[]{72,52,32}),
+                new MediaSnapshot("video",new byte[]{73,53,33}));
         var list="buttons-"+d.getId();
         long until=System.currentTimeMillis()+60000;
         db.update("INSERT INTO video_lists VALUES(?,?,?,?)",list,d.getNewsId(),"video-v1/70",1);
         db.update("INSERT INTO video_list_heads VALUES(?,?)",d.getNewsId(),list);
-        for(int position=1;position<=2;position++) {
+        for(int position=1;position<=3;position++) {
             String id=list+position;
             db.update("""
                     INSERT INTO media_assets(provider,external_id,caption,tags,seconds,hash,proof,rights_until,approved)
                     VALUES('local',?,'scene','test',10,?,'permission',?,1)
-                    """,id,video.sha256(),until);
+                    """,id,files.get(position-1).sha256(),until);
             var asset=db.queryForObject("SELECT id FROM media_assets WHERE external_id=?",Long.class,id);
             db.update("INSERT INTO video_options VALUES(?,?,'LIBRARY',?,'scene',9000,?)",list,position,asset.toString(),until);
         }
         var options=new ru.whattrump.newsbot.video.VideoSuggestions(db,runtime,null,false);
         var verified=new ru.whattrump.newsbot.video.VerifiedVideo("") {
-            @Override public MediaSnapshot load(String hash,int seconds) { return video; }
+            @Override public MediaSnapshot load(String hash,int seconds) { return files.stream().filter(f->f.sha256().equals(hash)).findFirst().orElseThrow(); }
         };
         var cycle=new ru.whattrump.newsbot.pipeline.CycleService(props,null,null,null,null,null,null,
                 null,null,runtime,news,drafts,null,leases,null,null) {
@@ -331,12 +333,16 @@ class PublisherIntegrationTest {
                         "{\"ok\":true,\"result\":{\"message_id\":"+(++message)+"}}",SendResponse.class);
             }
         };
+        int nextPosition=1;
         for(String action:java.util.List.of("cancel","pub","cancel","nextm","replm","rejm","nextm","nom","rej")) {
             var token=db.queryForObject("SELECT token FROM moderation_cards WHERE draft_id=?",String.class,d.getId());
             int message=drafts.findById(d.getId()).orElseThrow().getTgMessageId().intValue();
             stub.handleCallback(callback(action+":"+token,7,7,message));
             assertNull(ledger.lookup(token,7,7,message),action);
-            if ("nextm".equals(action)) assertEquals(1,options.currentPosition(d.getId()).orElseThrow());
+            if ("nextm".equals(action)) {
+                assertEquals(nextPosition,options.currentPosition(d.getId()).orElseThrow());
+                nextPosition=3; // First file was already shown, second was rejected.
+            }
             if ("replm".equals(action)) assertEquals(2,options.currentPosition(d.getId()).orElseThrow());
             if ("rejm".equals(action) || "nom".equals(action)) assertNull(ledger.media(d));
         }

@@ -65,6 +65,7 @@ public final class MediaLibrary implements VideoProvider {
                 SELECT a.*, (SELECT max(at) FROM media_usage WHERE asset=a.id) last_used
                 FROM media_assets a WHERE approved=1 AND rights_until>? AND hash IS NOT NULL
                   AND seconds BETWEEN 3 AND 200 AND trim(proof)<>''
+                  AND NOT EXISTS (SELECT 1 FROM editor_video_history h WHERE h.sha256=a.hash AND h.shown_at>?)
                 ORDER BY last_used,id
                 """, (rs,i) -> {
             long last=rs.getLong("last_used");
@@ -78,7 +79,7 @@ public final class MediaLibrary implements VideoProvider {
             int score=terms.stream().mapToInt(w->(tags.contains(w)?2:0)+(description.contains(w)?1:0)).sum();
             return new Match(new Clip(rs.getString("id"),caption,rs.getInt("seconds"),views,rs.getString("hash"),
                     lastUse,Instant.ofEpochMilli(rs.getLong("rights_until"))),score);
-        },clock.millis()).stream().filter(java.util.Objects::nonNull).filter(m->fallback || m.score()>0)
+        },clock.millis(),clock.instant().minus(java.time.Duration.ofDays(7)).toEpochMilli()).stream().filter(java.util.Objects::nonNull).filter(m->fallback || m.score()>0)
                 .sorted(java.util.Comparator.comparingInt(Match::score).reversed()).limit(limit)
                 .map(Match::clip).toList();
     }

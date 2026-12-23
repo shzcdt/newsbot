@@ -44,4 +44,21 @@ class LibraryTest {
         library.revoke(8);
         assertTrue(library.search("принтер офис").isEmpty());
     }
+    @Test
+    void editorCooldownUsesHashAcrossIdsAndExpires(@TempDir Path temp) {
+        var db=new JdbcTemplate(new DriverManagerDataSource("jdbc:sqlite:"+temp.resolve("db")));
+        db.execute("CREATE TABLE drafts(id INTEGER PRIMARY KEY,created_at TEXT)");
+        new SchemaMigrator(db).migrate();
+        var now=Instant.parse("2026-12-24T00:00:00Z");
+        var library=new MediaLibrary(db,Clock.fixed(now,ZoneOffset.UTC));
+        for (String id:java.util.List.of("cat","mirror","other")) {
+            library.approve("local",new VideoProvider.Clip(id,"Сцена",10,null,
+                    id.equals("other")?"other":"cat",null,now.plus(Duration.ofDays(30))),"реакция офис","fixture");
+        }
+        db.update("INSERT INTO editor_video_history VALUES('cat',?)",now.minusSeconds(300).toEpochMilli());
+        assertEquals(1,library.search("офис").size());
+        assertEquals("other",library.fallback(java.util.List.of("бюрократия")).getFirst().hash());
+        db.update("UPDATE editor_video_history SET shown_at=?",now.minus(Duration.ofDays(7)).toEpochMilli());
+        assertEquals(3,library.search("офис").size());
+    }
 }

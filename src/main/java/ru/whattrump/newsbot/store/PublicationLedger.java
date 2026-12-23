@@ -78,12 +78,22 @@ public class PublicationLedger {
             db.update("INSERT INTO moderation_media VALUES (?,?,?,?)",
                     d.getId(), media.kind(), media.sha256(), media.payload());
         }
+        if (media!=null && "video".equals(media.kind())) {
+            db.update("""
+                    INSERT INTO editor_video_history(sha256,shown_at) VALUES (?,?)
+                    ON CONFLICT(sha256) DO UPDATE SET shown_at=max(shown_at,excluded.shown_at)
+                    """,media.sha256(),System.currentTimeMillis());
+        }
         String sha = media == null ? "" : media.sha256();
         db.update("""
                 INSERT OR REPLACE INTO moderation_cards
                 (draft_id,revision,token,editor,chat,message,stage,channel) VALUES(?,?,?,?,?,?,'ready',?)
                 """, d.getId(), revision(d, sha), token, props.editorChatId(), props.editorChatId(),
                 d.getTgMessageId(), channel());
+    }
+
+    public static long editorCutoff() {
+        return System.currentTimeMillis()-java.time.Duration.ofDays(7).toMillis();
     }
 
     /** Initial card may attach current public media or an editor-preview-only asset from the current list. */
@@ -98,9 +108,13 @@ public class PublicationLedger {
                     AND ((s.source='LIBRARY' AND CAST(a.id AS TEXT)=s.asset)
                          OR (s.source IN ('TIKTOK','YOUTUBE') AND a.provider=lower(s.source) AND a.external_id=s.asset))
                 WHERE d.id=? AND d.status='new' AND d.tg_message_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM editor_video_history h2 WHERE h2.sha256=a.hash AND h2.shown_at>?)
+                  AND NOT EXISTS (SELECT 1 FROM draft_media_choice other JOIN drafts pending ON pending.id=other.draft_id
+                      WHERE other.sha256=a.hash AND pending.status='new' AND pending.tg_message_id IS NULL
+                        AND unixepoch(pending.created_at)>unixepoch('now','-15 minutes'))
                 ON CONFLICT(draft_id) DO NOTHING
                 """,position,hash,version,version,position,System.currentTimeMillis(),
-                asset,hash,System.currentTimeMillis(),System.currentTimeMillis(),draft.getId())==1;
+                asset,hash,System.currentTimeMillis(),System.currentTimeMillis(),draft.getId(),editorCutoff())==1;
     }
 
     @Transactional

@@ -110,6 +110,9 @@ public class SchemaMigrator {
             ALTER TABLE media_assets ADD COLUMN preview_until INTEGER NOT NULL DEFAULT 0;
             CREATE INDEX media_preview_expiry ON media_assets(preview_allowed,preview_until)
             """;
+    private static final String V17 = """
+            CREATE TABLE editor_video_history(sha256 TEXT PRIMARY KEY, shown_at INTEGER NOT NULL)
+            """;
     private final JdbcTemplate jdbc;
 
     public SchemaMigrator(JdbcTemplate jdbc) {
@@ -131,7 +134,7 @@ public class SchemaMigrator {
                     applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """);
-        var scripts = java.util.List.of(V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16);
+        var scripts = java.util.List.of(V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17);
         var versions = jdbc.queryForList("SELECT version FROM schema_versions ORDER BY version", Long.class);
         for (int i = 0; i < versions.size(); i++) {
             if (i >= scripts.size() || versions.get(i) != i + 1 ||
@@ -150,6 +153,15 @@ public class SchemaMigrator {
         for (int i = versions.size(); i < scripts.size(); i++) {
             if (i > 0) {
                 for (String statement : scripts.get(i).split(";")) jdbc.execute(statement);
+            }
+            if (i==16 && jdbc.queryForObject(
+                    "SELECT count(*) FROM pragma_table_info('drafts') WHERE name='created_at'",Integer.class)>0) {
+                jdbc.update("""
+                        INSERT INTO editor_video_history(sha256,shown_at)
+                        SELECT m.sha256,max(unixepoch(d.created_at)*1000)
+                        FROM moderation_media m JOIN drafts d ON d.id=m.draft_id
+                        WHERE m.kind='video' AND unixepoch(d.created_at) IS NOT NULL GROUP BY m.sha256
+                        """);
             }
             jdbc.update("INSERT INTO schema_versions(version, checksum) VALUES (?, ?)", i + 1, checksum(scripts.get(i)));
         }

@@ -273,6 +273,9 @@ public class VideoSuggestions {
 
     private VideoSelection.Pick materialize(VideoSelection.Pick pick,long news) {
         var clip=pick.clip();
+        if (ready(pick) && db.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM editor_video_history WHERE sha256=? AND shown_at>?)",
+                Boolean.class,clip.hash(),ru.whattrump.newsbot.store.PublicationLedger.editorCutoff())) return null;
         if (ready(pick) || verified==null) return pick;
         try {
             VerifiedVideo.Acquired file=switch(pick.source()) {
@@ -405,13 +408,15 @@ public class VideoSuggestions {
                       OR (s.source IN ('TIKTOK','YOUTUBE') AND a.provider=lower(s.source) AND a.external_id=s.asset))
                 WHERE d.id=? AND l.policy=? AND d.status IN ('new','sent')
                     AND ((a.approved=1 AND a.rights_until>?) OR (a.preview_allowed=1 AND a.preview_until>?)) AND s.rights_until>?
+                    AND NOT EXISTS (SELECT 1 FROM editor_video_history eh WHERE eh.sha256=a.hash AND eh.shown_at>?)
                     AND a.hash IS NOT NULL AND s.position>coalesce(
                          (SELECT position FROM draft_media_choice WHERE draft_id=d.id AND list_version=s.version),0)
                     AND NOT EXISTS (SELECT 1 FROM editorial_events
                             WHERE action='MEME_REJECT/'||d.id||'/'||s.version||'/'||s.position)
                 ORDER BY s.position LIMIT 3
                 """,(rs,i)->new Asset(rs.getLong(1),rs.getInt(2),rs.getString(3),rs.getInt(4),rs.getString(5)),
-                draft,policyKey(policy()),clock.millis(),clock.millis(),clock.millis());
+                draft,policyKey(policy()),clock.millis(),clock.millis(),clock.millis(),
+                ru.whattrump.newsbot.store.PublicationLedger.editorCutoff());
     }
 
     public Optional<Asset> currentAsset(long draft) {
