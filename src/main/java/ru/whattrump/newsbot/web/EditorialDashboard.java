@@ -48,7 +48,7 @@ public class EditorialDashboard {
                         NewsAssessment.threshold(settings,"ranker.news.threshold.v2",75),
                         "true".equals(settings.get("v2.pause.associations")),
                         "true".equals(settings.get("v2.pause.ranking")),
-                        Objects.toString(settings.get("video.first"),"tiktok"))),
+                        Objects.toString(settings.get("video.first"),"youtube"))),
                 Map.entry("integrations",integrations),
                 Map.entry("weights",List.of(Policies.NEWS1,Policies.NEWS2,Policies.VIDEO1,Policies.VIDEO2)),
                 Map.entry("profiles",db.queryForList("""

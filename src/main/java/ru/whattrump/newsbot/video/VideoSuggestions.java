@@ -62,7 +62,8 @@ public class VideoSuggestions {
     }
 
     public void prepare(long news,AssociationV41 assessment,String headline) {
-        List<String> queries=assessment.queries(headline).stream().limit(3).toList();
+        List<String> queries=assessment.russianQueries(headline);
+        if (queries.isEmpty()) queries=assessment.queries(headline).stream().limit(3).toList();
         var providers=new ArrayList<VideoProvider>();
         providers.add(new MediaLibrary(db,clock));
         var external=new ArrayList<VideoProvider>();
@@ -86,17 +87,20 @@ public class VideoSuggestions {
             });
         } else if (tikTok && limit>=50_000 && limit<=100000)
             external.add(new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,limit));
-        if (allowYouTube) external.add(new YouTubeDataProvider(http,System.getenv("YOUTUBE_API_KEY")));
-        if ("youtube".equals(settings.get("video.first"))) Collections.reverse(external);
+        if (allowYouTube) external.addFirst(new YouTubeDataProvider(http,System.getenv("YOUTUBE_API_KEY")));
+        if ("tiktok".equals(settings.get("video.first"))) Collections.reverse(external);
         if (replay!=null && !replay.isBlank()) providers.addAll(0,external);
-        else providers.addAll(external);
+        else if (!external.isEmpty() && external.getFirst().source()==VideoProvider.Source.YOUTUBE) {
+            providers.addFirst(external.removeFirst());
+            providers.addAll(external);
+        } else providers.addAll(external);
         var mechanisms=new HashMap<String,String>();
         for (var idea:assessment.ideas()) {
             for (var language:List.of(idea.en(),idea.ru())) {
                 for (String phrase:language) mechanisms.put(phrase.strip().toLowerCase(Locale.ROOT),idea.mechanism());
             }
         }
-        save(news,queries,providers,policy(),mechanisms);
+        save(news,queries,providers,policy(),mechanisms,headline);
     }
 
     private Policies.Policy policy() {
@@ -108,11 +112,11 @@ public class VideoSuggestions {
     private String policyKey(Policies.Policy policy) { return policy.id()+"/"+policy.threshold(); }
 
     void save(long news,List<String> queries,List<VideoProvider> providers,Policies.Policy policy) {
-        save(news,queries,providers,policy,Map.of());
+        save(news,queries,providers,policy,Map.of(),String.join(" ",queries));
     }
 
     private void save(long news,List<String> queries,List<VideoProvider> providers,Policies.Policy policy,
-                      Map<String,String> mechanisms) {
+                      Map<String,String> mechanisms,String headline) {
         var provenance=new HashMap<String,String>();
         var shown=new ArrayList<VideoSelection.Pick>();
         int remaining=12;
@@ -120,6 +124,39 @@ public class VideoSuggestions {
         var hashes=new HashSet<String>();
         for (var provider:providers) {
             if (remaining==0) break;
+            if (provider.source()==VideoProvider.Source.YOUTUBE) {
+                try {
+                    var all=new LinkedHashMap<String,List<VideoSelection.Metadata>>();
+                    for (String query:queries.stream().distinct().limit(5).toList()) {
+                        try {
+                            all.put(query,provider.search(query).stream()
+                                    .map(clip->new VideoSelection.Metadata(provider.source(),clip)).toList());
+                        } catch (IllegalStateException unavailable) {
+                            org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
+                                    .warn("Поиск YouTube для новости #{} недоступен",news);
+                            break;
+                        }
+                    }
+                    var rows=new ArrayList<VideoSelection.Metadata>();
+                    for (var entry:YouTubeShortlist.select(all,headline)) {
+                        var row=authorize(entry.row());
+                        if (row==null || !seen.add(row.key())
+                                || (row.clip().hash()!=null && !hashes.add(row.clip().hash()))) continue;
+                        provenance.put(row.key(),entry.query());
+                        rows.add(row);
+                    }
+                    for (var pick:rank(news,queries,policy,rows)) {
+                        var resolved=materialize(pick,news);
+                        if (resolved!=null) shown.add(resolved);
+                        if (shown.stream().anyMatch(this::ready)) break;
+                    }
+                    if (shown.stream().anyMatch(this::ready)) break;
+                } catch (IllegalStateException | IllegalArgumentException unavailable) {
+                    org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class).warn("Пакет YouTube #{}: {}",news,
+                            ru.whattrump.newsbot.llm.StructuredOutput.diagnostic(unavailable));
+                }
+                continue;
+            }
             int capacity=remaining;
             if (provider.source()==VideoProvider.Source.LIBRARY && providers.size()>1) capacity=Math.min(4,remaining);
             else if (provider!=providers.getLast()) capacity=Math.min(6,remaining);
@@ -234,23 +271,35 @@ public class VideoSuggestions {
                         yield apifyTikTokFileProvider.acquire(clip,news,verified);
                     yield verified.acquireTikTok(clip);
                 }
-                case YOUTUBE -> verified.acquireYouTube(clip,finder);
+                case YOUTUBE -> {
+                    var proof=db.queryForList("""
+                            SELECT proof FROM media_assets WHERE provider='youtube' AND external_id=?
+                              AND approved=0 AND preview_allowed=1 AND preview_until>?
+                            """,String.class,clip.id(),clock.millis());
+                    if (proof.stream().noneMatch(value->value.startsWith("youtube-file-permission:")
+                            && !value.substring("youtube-file-permission:".length()).isBlank()))
+                        throw new java.io.IOException("Нет подтверждения прав на получение файла YouTube и редакторскую отправку");
+                    yield verified.acquireYouTube(clip,finder);
+                }
                 case LIBRARY -> throw new java.io.IOException("Library metadata did not resolve to an approved file");
             };
-            long until=file.previewUntil().toEpochMilli();
+            long until=clip.rightsUntil()==null?file.previewUntil().toEpochMilli():
+                    Math.min(file.previewUntil().toEpochMilli(),clip.rightsUntil().toEpochMilli());
             db.update("""
                     INSERT INTO media_assets(provider,external_id,caption,tags,seconds,views,hash,proof,rights_until,
                         approved,preview_allowed,preview_until)
                     VALUES(?,?,?,?,?,?,?, ?,0,0,1,?)
                     ON CONFLICT(provider,external_id) DO UPDATE SET caption=excluded.caption,tags=excluded.tags,
-                        seconds=excluded.seconds,views=excluded.views,hash=excluded.hash,proof=excluded.proof,
+                        seconds=excluded.seconds,views=excluded.views,hash=excluded.hash,
+                        proof=CASE WHEN media_assets.proof LIKE 'youtube-file-permission:%' THEN media_assets.proof ELSE excluded.proof END,
                         rights_until=0,preview_allowed=CASE WHEN media_assets.approved=1 THEN 0 ELSE 1 END,
                         preview_until=CASE WHEN media_assets.approved=1 THEN 0 ELSE excluded.preview_until END
                     WHERE media_assets.approved=0
                     """,pick.source().name().toLowerCase(Locale.ROOT),clip.id(),clip.caption(),clip.caption().toLowerCase(Locale.ROOT),
-                    file.seconds(),clip.views(),file.hash(),"editor preview only; public rights not established",until);
+                    file.seconds(),clip.views(),file.hash(),"editor preview only; public rights not established",
+                    until);
             var cached=new VideoProvider.Clip(clip.id(),clip.caption(),file.seconds(),clip.views(),file.hash(),null,
-                    file.previewUntil(),clip.downloadUrl(),clip.downloadEnabled());
+                    Instant.ofEpochMilli(until),clip.downloadUrl(),clip.downloadEnabled());
             return new VideoSelection.Pick(pick.source(),cached,pick.score());
         } catch (java.io.IOException | IllegalArgumentException blocked) {
             org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class).warn("Кандидат {} видео #{} пропущен: {}",
@@ -261,6 +310,7 @@ public class VideoSuggestions {
 
     private List<VideoSelection.Pick> rank(long news,List<String> queries,Policies.Policy policy,
                                            List<VideoSelection.Metadata> rows) {
+        if (rows.isEmpty()) return List.of();
         Map<String,VideoSelection.Rating> ratings=new HashMap<>();
         if (semantic==null) {
             for (var row:rows) ratings.put(row.key(),rating(queries,row.clip(),policy));
@@ -268,14 +318,16 @@ public class VideoSuggestions {
             var fingerprint=ru.whattrump.newsbot.util.HashUtil.sha256(rows.toString());
             var context=db.queryForList("SELECT title FROM news WHERE id=?",String.class,news);
             ratings.putAll(semantic.rank("news/"+news+"/"+policyKey(policy)+"/"+fingerprint,
-                    String.join(" ",context)+" / "+String.join(" / ",queries),
+                    String.join(" ",context)+" / "+String.join(" / ",queries)
+                            +" / При равной смысловой уместности предпочитай русский звук, русскую озвучку, затем сцены без речи. Не определяй язык по названию.",
                     rows.stream().map(m -> new BatchVideoRanker.Candidate(m.key(),
                             m.clip().caption().substring(0,Math.min(450,m.clip().caption().length())),
                             m.clip().seconds(),m.clip().views())).toList(),policy,semanticBudget));
         }
         return rows.stream().filter(m->ratings.containsKey(m.key()) && ratings.get(m.key()).confidence()>=.6)
                 .map(m->new VideoSelection.Pick(m.source(),m.clip(),policy.hundredths(ratings.get(m.key()).scores())))
-                .filter(p->p.score()>=policy.threshold()*100).toList();
+                .filter(p->p.score()>=policy.threshold()*100)
+                .sorted(Comparator.comparingInt(VideoSelection.Pick::score).reversed()).toList();
     }
 
     /** Local screening from wording and duration. No inference about unobserved content. */

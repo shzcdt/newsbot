@@ -27,6 +27,10 @@ server:
                                   # на сервере доступ по SSH: ssh -L 8080:localhost:8080
 
 app:
+  v2:
+    # APISmith KV video retrieval is opt-in; its API cap does not cover platform storage/transfer.
+    apify-tiktok-files: false
+    apify-tiktok-file-limit-microusd: 0
   # Таймзона для окна работы и планировщика
   timezone: Europe/Moscow
 
@@ -200,9 +204,3 @@ ollama:
 logging:
   level:
     root: INFO
-
-app:
-  v2:
-    # APISmith KV video retrieval is opt-in; its API cap does not cover platform storage/transfer.
-    apify-tiktok-files: false
-    apify-tiktok-file-limit-microusd: 0

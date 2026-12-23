@@ -51,18 +51,24 @@ public class BatchVideoRanker {
         for (var clip:clips) if (actual.putIfAbsent(clip.id(),clip)!=null) throw new IllegalArgumentException("Дубли ID");
         var parsed=StructuredOutput.decode(body,Answer.class);
         var out=new HashMap<String,VideoSelection.Rating>();
+        int rejected=0, unsupported=0;
         for (var item:parsed.items()) {
             if (item==null) throw new IllegalArgumentException("Пустой элемент");
             var clip=actual.remove(item.id());
             if (clip==null || item.confidence()<0 || item.confidence()>100)
                 throw new IllegalArgumentException("Недопустимый ID или уверенность");
             policy.hundredths(item.scores());
-            if (!item.reject() && !item.evidence().isBlank() && clip.caption().contains(item.evidence())) {
+            if (item.reject()) rejected++;
+            else if (item.evidence().isBlank() || !clip.caption().contains(item.evidence())) unsupported++;
+            else {
                 double confidence=clip.caption().strip().length()<20 ? Math.min(item.confidence(),40) : item.confidence();
                 out.put(item.id(),new VideoSelection.Rating(confidence/100,item.scores()));
             }
         }
         if (!actual.isEmpty()) throw new IllegalArgumentException("Неполный ответ");
+        if (rejected+unsupported>0) org.slf4j.LoggerFactory.getLogger(BatchVideoRanker.class)
+                .info("Пакет видео: кандидатов {}, оценок {}, отказов модели {}, без цитаты {}",
+                        clips.size(),out.size(),rejected,unsupported);
         return Map.copyOf(out);
     }
 }

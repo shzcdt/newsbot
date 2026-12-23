@@ -64,6 +64,20 @@ public record AssociationV41(String event,String conflict,String emotion,String 
         return List.copyOf(used);
     }
 
+    public List<String> russianQueries(String headline) {
+        var result = new LinkedHashSet<String>();
+        for (var idea : ideas.stream().sorted(Comparator.comparingInt(Idea::search).reversed()).toList()) {
+            if (!"keep".equals(idea.verdict()) || idea.literal() >= 65 || tokens(idea.scene()).size() < 4
+                    || idea.risks().stream().anyMatch(risk -> !"generic".equals(risk))) continue;
+            for (String phrase : idea.ru()) {
+                String q = normalize(phrase);
+                if (tokens(q).size() >= 2 && tokens(q).size() <= 7 && !GENERIC.contains(q)
+                        && (REACTION.matcher(q).find() || (!NEWS.matcher(q).find() && !normalize(headline).contains(q)))) result.add(q);
+            }
+        }
+        return result.stream().limit(5).toList();
+    }
+
     private static boolean usable(String query,String headline) {
         String q=normalize(query);
         if (tokens(q).size()<3 || GENERIC.contains(q)) return false;

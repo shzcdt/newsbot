@@ -95,7 +95,7 @@ class TikTokVideoProviderTest {
             suggestions.save(1,List.of("реакция"),providers,ru.whattrump.newsbot.ranking.Policies.VIDEO1);
         }
         assertEquals(1,starts);
-        assertEquals(List.of("реакция"),calls);
+        assertEquals(List.of("реакция","реакция"),calls);
         assertEquals(2,db.queryForObject("SELECT count(*) FROM video_lists",Integer.class));
         assertEquals(2,db.queryForObject("""
                 SELECT count(*) FROM video_options JOIN video_list_heads USING(version) WHERE rights_until=0

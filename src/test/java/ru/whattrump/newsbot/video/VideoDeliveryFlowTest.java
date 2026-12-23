@@ -60,6 +60,11 @@ class VideoDeliveryFlowTest {
 
     @Test void emptyTikTokUrlFallsThroughToYouTubeFileAndSendsEditorVideo() throws Exception {
         byte[] fixture=mp4Fixture(2);
+        db.update("""
+                INSERT INTO media_assets(provider,external_id,caption,tags,seconds,proof,rights_until,
+                    approved,preview_allowed,preview_until) VALUES('youtube','abcdefghijk','reaction scene','',12,
+                    'youtube-file-permission:fixture-owner',0,0,1,?)
+                """,System.currentTimeMillis()+3600_000);
         var sent=runFlow("youtube-fallback",List.of(
                 provider(VideoProvider.Source.TIKTOK,List.of(tiktok("123457",null,true))),
                 provider(VideoProvider.Source.YOUTUBE,List.of(new VideoProvider.Clip("abcdefghijk","reaction scene",12,null,null,null,null)))),
@@ -111,7 +116,7 @@ class VideoDeliveryFlowTest {
         assertTrue(sent.stream().anyMatch(com.pengrad.telegrambot.request.SendMessage.class::isInstance));
         assertEquals(0,db.queryForObject("SELECT count(*) FROM media_assets WHERE external_id IN ('123458','abcdefghijl') AND preview_allowed=1",Integer.class));
         assertTrue(output.getAll().contains("Missing/invalid direct downloadUrl"));
-        assertTrue(output.getAll().contains("YouTube downloader returned no file"));
+        assertTrue(output.getAll().contains("Нет подтверждения прав на получение файла YouTube"));
     }
 
     private List<BaseRequest<?,?>> runFlow(String key,List<VideoProvider> providers,
