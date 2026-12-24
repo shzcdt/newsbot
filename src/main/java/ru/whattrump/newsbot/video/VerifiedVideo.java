@@ -66,6 +66,18 @@ public class VerifiedVideo {
         } finally { removeTemp(temp); }
     }
 
+    Acquired acquireIndexedTikTok(VideoProvider.Clip clip,TikTokIndexProvider provider) throws IOException {
+        if (!download || !preview || directory==null)
+            throw new IOException("Предпросмотр TikTok отключён");
+        Files.createDirectories(directory);
+        Path temp=Files.createTempDirectory(directory,".index-incoming-");
+        try {
+            Path file=temp.resolve("download.mp4");
+            provider.download(clip,file);
+            return store(file,clip.seconds());
+        } finally { removeTemp(temp); }
+    }
+
     Acquired acquireApifyTikTok(VideoProvider.Clip clip,byte[] payload,String mimeType,String expectedSha256,
                                  long expectedBytes,int seconds) throws IOException {
         if (!download || !preview) throw new IOException("TikTok file download/editor preview is disabled by policy");
@@ -148,26 +160,28 @@ public class VerifiedVideo {
     }
 
     private boolean probe(byte[] bytes,int seconds) throws IOException {
-        var process=new ProcessBuilder("ffprobe","-v","error","-protocol_whitelist","pipe","-f","mov",
-                "-select_streams","v:0","-show_entries","stream=codec_name,duration",
-                "-of","csv=p=0","-i","pipe:0").redirectError(ProcessBuilder.Redirect.DISCARD).start();
-        try (var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
-            var writer=pool.submit(()->{try(var input=process.getOutputStream()) { input.write(bytes); }
-                return null;});
-            try {
-                if (!process.waitFor(10,TimeUnit.SECONDS)) return false;
-                writer.get(1,TimeUnit.SECONDS);
-                String result=new String(process.getInputStream().readNBytes(256),java.nio.charset.StandardCharsets.UTF_8).strip();
-                var fields=result.split(",");
-                if (process.exitValue()!=0 || fields.length!=2 || !"h264".equals(fields[0])) return false;
-                double actual=Double.parseDouble(fields[1]);
-                return Double.isFinite(actual) && actual>=3 && actual<=VideoProvider.MAX_DURATION_SECONDS && Math.abs(actual-seconds)<=2;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException | NumberFormatException e) {
-                return false;
-            } finally { process.destroyForcibly(); }
+        Path input=Files.createTempFile("newsbot-probe-",".mp4");
+        Process process=null;
+        try {
+            Files.write(input,bytes);
+            process=new ProcessBuilder("ffprobe","-v","error","-protocol_whitelist","file","-f","mov",
+                    "-select_streams","v:0","-show_entries","stream=codec_name,duration",
+                    "-of","csv=p=0",input.toString()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            if (!process.waitFor(10,TimeUnit.SECONDS) || process.exitValue()!=0) return false;
+            var fields=new String(process.getInputStream().readNBytes(256),
+                    java.nio.charset.StandardCharsets.UTF_8).strip().split(",");
+            if (fields.length!=2 || !"h264".equals(fields[0])) return false;
+            double actual=Double.parseDouble(fields[1]);
+            return Double.isFinite(actual) && actual>=3 && actual<=VideoProvider.MAX_DURATION_SECONDS
+                    && Math.abs(actual-seconds)<=2;
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (NumberFormatException invalid) {
+            return false;
+        } finally {
+            if (process!=null && process.isAlive()) process.destroyForcibly();
+            Files.deleteIfExists(input);
         }
     }
 }

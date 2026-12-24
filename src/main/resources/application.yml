@@ -28,6 +28,7 @@ server:
 
 app:
   v2:
+    tiktok-index-enabled: false
     # APISmith KV video retrieval is opt-in; its API cap does not cover platform storage/transfer.
     apify-tiktok-files: false
     apify-tiktok-file-limit-microusd: 0

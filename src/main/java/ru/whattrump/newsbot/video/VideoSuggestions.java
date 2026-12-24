@@ -30,6 +30,11 @@ public class VideoSuggestions {
     private final VideoSelection selection;
     private final Clock clock;
     @Value("${app.pilot.tiktok-replay:}") private String replay;
+    @Value("${app.v2.tiktok-index-enabled:false}") private boolean tikTokIndex;
+    @Value("${app.v2.tiktok-index-python:python3}") private String tikTokPython;
+    @Value("${app.v2.tiktok-index-script:scripts/tiktok-index.py}") private String tikTokScript;
+    private TikTokIndexProvider index() { return new TikTokIndexProvider(tikTokPython,tikTokScript); }
+    private boolean indexActive() { return tikTokIndex && settings.validPilot() && semantic!=null; }
     private BatchVideoRanker semantic;
     private ru.whattrump.newsbot.ops.BudgetLedger semanticBudget;
 
@@ -85,7 +90,7 @@ public class VideoSuggestions {
                     }
                 }
             });
-        } else if (tikTok && limit>=50_000 && limit<=100000)
+        } else if (!indexActive() && tikTok && limit>=50_000 && limit<=100000)
             external.add(new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,limit));
         if (allowYouTube) external.addFirst(new YouTubeDataProvider(http,System.getenv("YOUTUBE_API_KEY")));
         if ("tiktok".equals(settings.get("video.first"))) Collections.reverse(external);
@@ -94,6 +99,7 @@ public class VideoSuggestions {
             providers.addFirst(external.removeFirst());
             providers.addAll(external);
         } else providers.addAll(external);
+        if (indexActive()) providers.addFirst(index());
         var mechanisms=new HashMap<String,String>();
         for (var idea:assessment.ideas()) {
             for (var language:List.of(idea.en(),idea.ru())) {
@@ -124,6 +130,10 @@ public class VideoSuggestions {
         var hashes=new HashSet<String>();
         for (var provider:providers) {
             if (remaining==0) break;
+            if (provider instanceof TikTokIndexProvider indexed) {
+                if (prepareIndexed(news,queries,policy,provenance,shown,seen,indexed)) break;
+                continue;
+            }
             if (provider.source()==VideoProvider.Source.YOUTUBE) {
                 try {
                     var all=new LinkedHashMap<String,List<VideoSelection.Metadata>>();
@@ -233,6 +243,35 @@ public class VideoSuggestions {
         });
     }
 
+    private boolean prepareIndexed(long news,List<String> queries,Policies.Policy policy,
+            Map<String,String> provenance,List<VideoSelection.Pick> shown,Set<String> seen,TikTokIndexProvider indexed) {
+        var rows=new ArrayList<VideoSelection.Metadata>();
+        for (String phrase:queries.stream().distinct().limit(6).toList()) {
+            for (var clip:indexed.search(phrase)) {
+                if (rows.size()==12) break;
+                var row=new VideoSelection.Metadata(VideoProvider.Source.TIKTOK,clip);
+                if (seen.add(row.key())) {
+                    rows.add(row);
+                    provenance.put(row.key(),phrase);
+                }
+            }
+            if (rows.size()==12) break;
+        }
+        try {
+            for (var pick:rank(news,queries,policy,rows,"tiktok-index/")) {
+                var file=materialize(pick,news,indexed);
+                if (file!=null && ready(file)) {
+                    shown.add(file);
+                    return true;
+                }
+            }
+        } catch (IllegalStateException | IllegalArgumentException unavailable) {
+            org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
+                    .warn("Индекс TikTok для новости #{} недоступен",news);
+        }
+        return false;
+    }
+
     private boolean ready(VideoSelection.Pick pick) {
         var clip=pick.clip();
         return clip.hash()!=null && clip.rightsUntil()!=null && clip.rightsUntil().isAfter(clock.instant());
@@ -272,6 +311,10 @@ public class VideoSuggestions {
     }
 
     private VideoSelection.Pick materialize(VideoSelection.Pick pick,long news) {
+        return materialize(pick,news,null);
+    }
+
+    private VideoSelection.Pick materialize(VideoSelection.Pick pick,long news,TikTokIndexProvider indexed) {
         var clip=pick.clip();
         if (ready(pick) && db.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM editor_video_history WHERE sha256=? AND shown_at>?)",
@@ -280,6 +323,7 @@ public class VideoSuggestions {
         try {
             VerifiedVideo.Acquired file=switch(pick.source()) {
                 case TIKTOK -> {
+                    if (indexed!=null) yield verified.acquireIndexedTikTok(clip,indexed);
                     if ((!clip.downloadEnabled() || !ApprovedTikTok.directUrl(clip.downloadUrl())) && scrapingMonkeyEnabled) {
                         if (scrapingMonkey==null || scrapingMonkeyLimit<ScrapingMonkeyTikTokMetadata.RUN_CAP_MICRO_USD)
                             throw new java.io.IOException("ScrapingMonkey is enabled without an available metadata budget/client");
@@ -303,6 +347,9 @@ public class VideoSuggestions {
                 }
                 case LIBRARY -> throw new java.io.IOException("Library metadata did not resolve to an approved file");
             };
+            if (indexed!=null && db.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM editor_video_history WHERE sha256=? AND shown_at>?)",
+                    Boolean.class,file.hash(),ru.whattrump.newsbot.store.PublicationLedger.editorCutoff())) return null;
             long until=clip.rightsUntil()==null?file.previewUntil().toEpochMilli():
                     Math.min(file.previewUntil().toEpochMilli(),clip.rightsUntil().toEpochMilli());
             db.update("""
@@ -330,6 +377,11 @@ public class VideoSuggestions {
 
     private List<VideoSelection.Pick> rank(long news,List<String> queries,Policies.Policy policy,
                                            List<VideoSelection.Metadata> rows) {
+        return rank(news,queries,policy,rows,"");
+    }
+
+    private List<VideoSelection.Pick> rank(long news,List<String> queries,Policies.Policy policy,
+                                           List<VideoSelection.Metadata> rows,String source) {
         if (rows.isEmpty()) return List.of();
         Map<String,VideoSelection.Rating> ratings=new HashMap<>();
         if (semantic==null) {
@@ -337,7 +389,7 @@ public class VideoSuggestions {
         } else {
             var fingerprint=ru.whattrump.newsbot.util.HashUtil.sha256(rows.toString());
             var context=db.queryForList("SELECT title FROM news WHERE id=?",String.class,news);
-            ratings.putAll(semantic.rank("news/"+news+"/"+policyKey(policy)+"/"+fingerprint,
+            ratings.putAll(semantic.rank(source+"news/"+news+"/"+policyKey(policy)+"/"+fingerprint,
                     String.join(" ",context)+" / "+String.join(" / ",queries)
                             +" / При равной смысловой уместности предпочитай русский звук, русскую озвучку, затем сцены без речи. Не определяй язык по названию.",
                     rows.stream().map(m -> new BatchVideoRanker.Candidate(m.key(),

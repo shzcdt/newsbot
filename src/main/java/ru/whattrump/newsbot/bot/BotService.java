@@ -89,7 +89,6 @@ public class BotService {
             log.warn("BOT_TOKEN пуст — бот выключен: черновики будут печататься в консоль");
             return;
         }
-        tryInit();
     }
 
     /** Если старт не удался (сеть моргнула) — пробуем каждую минуту, приложение не падает */
@@ -98,6 +97,10 @@ public class BotService {
         tryInit();
     }
 
+    @Value("${app.v2.tiktok-index-enabled:false}")
+    private boolean tikTokIndex;
+
+    @jakarta.annotation.PostConstruct
     private synchronized void tryInit() {
         if (runtime.pilot() && !runtime.validPilot()) {
             log.warn("Пилот заблокирован: проверьте отдельный чат, shadow и запрет публикации");
@@ -127,7 +130,7 @@ public class BotService {
             if (BotProxy.enabled()) http.proxy(BotProxy.get());
             builder.okHttpClient(http.build());
             TelegramBot b = builder.build();
-            b.setUpdatesListener(updates -> {
+            if (!(runtime.pilot() && tikTokIndex)) b.setUpdatesListener(updates -> {
                 for (var u : updates) {
                     if (u.callbackQuery() != null) {
                         handleCallback(u.callbackQuery());
@@ -143,7 +146,7 @@ public class BotService {
             });
             bot = b;
             running = true;
-            log.info("Бот запущен (long polling)");
+            log.info(runtime.pilot() && tikTokIndex ? "Тестовый бот готов к отправке" : "Бот запущен (long polling)");
             try {
                 if (!runtime.pilot()) sendMenu(MENU_TEXT);
             } catch (Exception e) {
@@ -182,6 +185,7 @@ public class BotService {
                 }
             }
         }
+        if (runtime.pilot() && tikTokIndex && initial==null) return;
         sendDraft(d,n,initial);
     }
 
