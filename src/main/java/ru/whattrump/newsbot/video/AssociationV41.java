@@ -9,7 +9,8 @@ public record AssociationV41(String event,String conflict,String emotion,String 
     private static final Set<String> GENERIC = Set.of("funny meme","funny reaction","reaction meme","смешной мем","смешная реакция");
     private static final Pattern NEWS = Pattern.compile("\\b(news|breaking|reportage|press conference|новости|репортаж\\w*|пресс конференци\\w*)\\b");
     private static final Pattern REACTION = Pattern.compile("\\b(meme|sketch|reaction|comedy|parody|мем\\w*|скетч\\w*|реакци\\w*|комеди\\w*)\\b");
-    private static final Set<String> TIKTOK_GENRES = Set.of("юмор","скетч","реакция","пародия","комедия","мем");
+    private static final Set<String> TIKTOK_GENRES = Set.of("юмор","скетч","реакция","пародия","комедия","мем",
+            "русский","русская","русское","русском");
 
     public record Idea(String mechanism,String scene,String reference,String link,List<String> ru,List<String> en,
                        int literal,int humor,int search,List<String> risks,String verdict) {}
