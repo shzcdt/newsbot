@@ -94,23 +94,7 @@ public class AssociationPreview {
                     activePatterns=new MemePatterns(bundle.get().getKey(),List.copyOf(selected));
                 }
             }
-            String profileBody=profile.body();
-            if (autonomous) {
-                profileBody+="""
-
-                        Для поля ru ищи сценки так, как их называют сами авторы коротких видео.
-                        Первый запрос каждой идеи: 3–6 слов, конкретный предмет или место, действие или реакция,
-                        жанровый маркер «юмор», «скетч» или «реакция». Второй запрос использует другой угол той же
-                        сцены или синонимы. Три идеи должны давать разные сцены и разные предметы поиска.
-                        Например: «очередь в поликлинике скетч», «пассажир опоздал на поезд юмор».
-                        Запрещены пересказы заголовка, даты, город и придуманные метафоры без узнаваемой бытовой
-                        ситуации. Если образ метафорический, переведи его в реальные предметы и действия,
-                        по которым автор мог подписать ролик. Один из трёх сюжетов пусть будет широкой реакцией
-                        с простым контекстом, которую легко найти. Риск news отмечай для сводок,
-                        а не для самостоятельных сценок.
-                        """;
-            }
-            String revision=(autonomous ? "steadyfetch-v2/" : "")+AssociationGenerator.VERSION+"/"+activePatterns.version()+"/"+
+            String revision=(autonomous ? "steadyfetch-v3/" : "")+AssociationGenerator.VERSION+"/"+activePatterns.version()+"/"+
                     ru.whattrump.newsbot.ranking.ShadowReplay.snapshot(news);
             var prior=db.queryForList("""
                     SELECT response FROM association_previews WHERE news_id=? AND profile=? AND prompt=?
@@ -118,15 +102,15 @@ public class AssociationPreview {
             ru.whattrump.newsbot.video.AssociationV41 answer;
             if (prior.isEmpty()) {
                 answer=generator.generate("news/"+news.getId()+"/"+profile.version()+"/"+revision,news.getTitle(),
-                        java.util.Objects.toString(news.getText(),""),profile.version(),profileBody,activePatterns.version(),activePatterns.descriptions(),java.util.stream.Stream.concat(examples.stream(),
+                        java.util.Objects.toString(news.getText(),""),profile.version(),profile.body(),activePatterns.version(),activePatterns.descriptions(),java.util.stream.Stream.concat(examples.stream(),
                                 editorial.historicalStyle(news.getTitle(),news.getText(),before).stream()
-                                .map(t->"Публичный пример стиля без редакторской оценки: "+t)).toList(),budget);
+                                .map(t->"Публичный пример стиля без редакторской оценки: "+t)).toList(),budget,autonomous);
                 db.update("""
                         INSERT INTO association_previews(news_id,profile,prompt,response)
                         VALUES(?,?,?,?) ON CONFLICT DO NOTHING
                         """,news.getId(),profile.version(),revision,json.writeValueAsString(answer));
             } else {
-                answer=ru.whattrump.newsbot.video.AssociationV41.parse(prior.getFirst());
+                answer=ru.whattrump.newsbot.video.AssociationV41.parse(prior.getFirst(),autonomous);
             }
             videos.prepare(news.getId(),answer,news.getTitle());
         } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException e) {

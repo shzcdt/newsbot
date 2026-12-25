@@ -15,25 +15,44 @@ public record AssociationV41(String event,String conflict,String emotion,String 
                        int literal,int humor,int search,List<String> risks,String verdict) {}
 
     public static AssociationV41 parse(String json) {
+        return parse(json,false);
+    }
+
+    public static AssociationV41 parse(String json,boolean tikTok) {
         var result=StructuredOutput.decode(json,AssociationV41.class);
-        if (result.ideas().size()!=3) throw new IllegalArgumentException("Ожидаются три идеи");
+        if ((tikTok && result.ideas().size()>3)
+                || (!tikTok && result.ideas().size()!=3))
+            throw new IllegalArgumentException("Некорректное число идей");
         for (String value : List.of(result.event(),result.conflict(),result.emotion(),result.unusual(),result.scenario()))
             requireText(value);
+        var valid=new ArrayList<Idea>();
         for (var idea : result.ideas()) {
-            if (idea==null) throw new IllegalArgumentException("Пустая идея");
-            requireText(idea.scene());
-            requireText(idea.mechanism());
-            requireText(idea.link());
-            if (!Set.of("hypothetical","cultural").contains(idea.reference()) ||
-                    !Set.of("keep","reject").contains(idea.verdict()) ||
-                    idea.risks().stream().anyMatch(x -> x==null || !RISKS.contains(x)))
-                throw new IllegalArgumentException("Недопустимый атрибут идеи");
-            for (int score : new int[]{idea.literal(),idea.humor(),idea.search()})
-                if (score<0 || score>100) throw new IllegalArgumentException("Балл вне диапазона");
-            validateQueries(idea.ru(),"[а-яё]");
-            validateQueries(idea.en(),"[a-z]");
+            try {
+                validateIdea(idea);
+                valid.add(idea);
+            } catch (IllegalArgumentException invalid) {
+                if (!tikTok) throw invalid;
+                org.slf4j.LoggerFactory.getLogger(AssociationV41.class)
+                        .info("Steadyfetch: идея Flash пропущена ({})",invalid.getMessage());
+            }
         }
-        return result;
+        return new AssociationV41(result.event(),result.conflict(),result.emotion(),result.unusual(),
+                result.scenario(),List.copyOf(valid));
+    }
+
+    private static void validateIdea(Idea idea) {
+        if (idea==null) throw new IllegalArgumentException("Пустая идея");
+        requireText(idea.scene());
+        requireText(idea.mechanism());
+        requireText(idea.link());
+        if (!Set.of("hypothetical","cultural").contains(idea.reference()) ||
+                !Set.of("keep","reject").contains(idea.verdict()) ||
+                idea.risks().stream().anyMatch(x -> x==null || !RISKS.contains(x)))
+            throw new IllegalArgumentException("Недопустимый атрибут идеи");
+        for (int score : new int[]{idea.literal(),idea.humor(),idea.search()})
+            if (score<0 || score>100) throw new IllegalArgumentException("Балл вне диапазона");
+        validateQueries(idea.ru(),"[а-яё]");
+        validateQueries(idea.en(),"[a-z]");
     }
 
     private static void validateQueries(List<String> queries,String letters) {

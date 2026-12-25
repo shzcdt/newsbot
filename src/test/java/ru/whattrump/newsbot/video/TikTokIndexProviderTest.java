@@ -57,6 +57,17 @@ class TikTokIndexProviderTest {
                 "механик оценивает ремонт реакция","выбор машины скетч"),association.tikTokQueries("Новые цены"));
     }
 
+    @Test void invalidIdeaDoesNotDiscardOtherTikTokQueries() throws Exception {
+        var unsafe=idea(90,"https://example.test/скетч");
+        var valid=idea(80,"таксист услышал цену скетч");
+        var association=new AssociationV41("событие","конфликт","эмоция","необычность","сценарий",
+                java.util.List.of(unsafe,valid,unsafe));
+        String json=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(association);
+        assertThrows(IllegalArgumentException.class,()->AssociationV41.parse(json));
+        assertEquals(java.util.List.of("таксист услышал цену скетч"),
+                AssociationV41.parse(json,true).tikTokQueries("Новые цены"));
+    }
+
     private AssociationV41.Idea idea(int search,String... phrases) {
         return new AssociationV41.Idea("реакция","Посетитель видит новый ценник и удивляется",
                 "hypothetical","неожиданный расход",java.util.List.of(phrases),java.util.List.of("price reaction"),
