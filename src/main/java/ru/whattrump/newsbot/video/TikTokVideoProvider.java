@@ -65,11 +65,18 @@ public final class TikTokVideoProvider implements VideoProvider {
         var transaction=new org.springframework.transaction.support.TransactionTemplate(
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(
                         Objects.requireNonNull(db.getDataSource())));
+        String runSetting="apify.run."+operation;
+        String existingId=db.query("SELECT value FROM settings WHERE name=?",
+                (rs,row)->rs.getString(1),runSetting).stream().findFirst().orElse(null);
         transaction.executeWithoutResult(status -> {
-            if (!ledger.reserve(operation,RUN_CAP)) throw new IllegalStateException("Нет резерва");
-            int pending=db.queryForObject("SELECT count(*) FROM api_usage WHERE provider=? AND actual IS NULL",
+            boolean hasPending=db.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM api_usage WHERE provider=? AND operation=? AND actual IS NULL)
+                    """,Boolean.class,PROVIDER,operation);
+            if (!hasPending && !ledger.reserve(operation,RUN_CAP))
+                throw new IllegalStateException("Нет резерва");
+            int pendingCount=db.queryForObject("SELECT count(*) FROM api_usage WHERE provider=? AND actual IS NULL",
                     Integer.class,PROVIDER);
-            if (pending!=1) throw new IllegalStateException("Сверьте бюджет Steadyfetch");
+            if (pendingCount!=1) throw new IllegalStateException("Сверьте бюджет Steadyfetch");
             if (autonomous) return;
             long total=db.queryForObject("""
                     SELECT sum(coalesce(actual,reserved)) FROM api_usage WHERE provider=?
@@ -77,13 +84,19 @@ public final class TikTokVideoProvider implements VideoProvider {
             if (total>limit) throw new IllegalStateException("Сверьте бюджет пилота");
         });
         try {
-            var run=call("acts/steadyfetch~tiktok-keyword-search/runs?maxTotalChargeUsd=0.05&timeout=45&waitForFinish=8",
-                    Map.of("keywords",phrases,"maxResults",10,"maxEmptyPages",1,"transcripts",false)).path("data");
-            String id=identifier(run,"id");
-            // Сохраняем ID отдельно от неизменного ключа идемпотентности.
-            db.update("INSERT INTO settings(name,value,updated_at) VALUES(?,?,?)",
-                    "apify.run."+operation,id,java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).toString());
-            for (int i=0;i<5 && Set.of("READY","RUNNING","TIMING-OUT","ABORTING").contains(run.path("status").asText());i++)
+            JsonNode run;
+            String id;
+            if (existingId!=null) {
+                id=existingId;
+                run=call("actor-runs/"+id+"?waitForFinish=8",null).path("data");
+            } else {
+                run=call("acts/steadyfetch~tiktok-keyword-search/runs?maxTotalChargeUsd=0.05&timeout=45&waitForFinish=8",
+                        Map.of("keywords",phrases,"maxResults",10,"maxEmptyPages",1,"transcripts",false)).path("data");
+                id=identifier(run,"id");
+                db.update("INSERT INTO settings(name,value,updated_at) VALUES(?,?,?)",
+                        runSetting,id,java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).toString());
+            }
+            for (int i=0;i<20 && Set.of("READY","RUNNING","TIMING-OUT","ABORTING").contains(run.path("status").asText());i++)
                 run=call("actor-runs/"+id+"?waitForFinish=8",null).path("data");
             if (!id.equals(identifier(run,"id")) || !"SUCCEEDED".equals(run.path("status").asText())
                     || !"PAY_PER_EVENT".equals(run.path("pricingInfo").path("pricingModel").asText())

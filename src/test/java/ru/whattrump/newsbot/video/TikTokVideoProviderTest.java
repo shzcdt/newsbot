@@ -83,6 +83,20 @@ class TikTokVideoProviderTest {
         assertEquals(50_000,db.queryForObject("SELECT reserved FROM api_usage WHERE actual IS NULL",Long.class));
     }
 
+    @Test void resumesTheSameRunAfterAnEarlyPollTimeoutWithoutStartingAnActorAgain() {
+        pending=true;
+        var client=new TikTokVideoProvider(db,http,"fixture",1,100_000,100_000);
+        assertThrows(IllegalStateException.class,()->client.searchBatch(List.of("очередь скетч")));
+        assertEquals(1,starts);
+        assertEquals(1,db.queryForObject("SELECT count(*) FROM api_usage WHERE actual IS NULL",Integer.class));
+
+        pending=false;
+        var resumed=client.searchBatch(List.of("очередь скетч"));
+        assertEquals(1,resumed.size());
+        assertEquals(1,starts);
+        assertEquals(6500,db.queryForObject("SELECT actual FROM api_usage",Long.class));
+    }
+
     @Test void uncertainBlocksAfterRestart() {
         pending=true;
         var client=new TikTokVideoProvider(db,http,"fixture",1,100000);
