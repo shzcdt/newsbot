@@ -21,6 +21,16 @@ public class BatchVideoRanker {
             Верни один объект JSON. Формат {"items":[{"id":"...","scores":%s,"confidence":50,"reject":true,"evidence":"..."}]}.
             Допускается отказаться от всех, обязательно верни каждый ID ровно раз.
             """;
+    private static final String TIKTOK_GUIDE="""
+            Для этих TikTok-кандидатов уже проверены доступность открытого потока, русская речь и длительность.
+            Используй речь вместе с описанием и хештегами. Цитируй речь или описание, а не URL.
+            Association оценивает связь с одной из сцен или поисковых ассоциаций. Достаточна самостоятельная
+            реакция на похожую ситуацию. Humor оценивает комический контраст. Format и practical учитывают
+            проверенную длительность и доступность; неизвестные просмотры оценивай нейтрально.
+            50 — пригодный редакторский вариант, 70 — явно удачный. Confidence отражает достаточность
+            текстовых свидетельств для такой оценки, а не вероятность точного совпадения с новостью.
+            Reject используй для нерелевантной сводки, рекламы, отсутствия рабочей аналогии или неуместного материала.
+            """;
     public record Candidate(String id,String caption,int seconds,Long views) {}
     public record Item(String id,Map<String,Integer> scores,int confidence,boolean reject,String evidence) {}
     public record Answer(List<Item> items) {}
@@ -43,6 +53,8 @@ public class BatchVideoRanker {
         var example=new TreeMap<String,Integer>();
         criteria.forEach(key->example.put(key,50));
         String system=SYSTEM.formatted(json.valueToTree(example).toString());
+        boolean tiktok=operation.startsWith("steadyfetch/");
+        if (tiktok) system+="\n"+TIKTOK_GUIDE;
         return validate(client.structured(VERSION+"/"+operation,system,payload,budget,1800),clips,policy);
     }
 

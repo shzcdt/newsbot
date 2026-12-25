@@ -268,7 +268,12 @@ public class VideoSuggestions {
             try {
                 var search=new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,
                         steadyfetchDaily,steadyfetchMonthly);
-                batches.put(String.join(" / ",phrases),indexed.inspect(search.searchBatch(phrases)));
+                var results=search.searchBatch(phrases);
+                var inspected=indexed.inspect(results);
+                org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
+                        .info("Steadyfetch #{}: запросов {}, ссылок {}, прошли проверку метаданных {}",
+                                news,phrases.size(),results.size(),inspected.size());
+                batches.put(String.join(" / ",phrases),inspected);
             } catch (IllegalStateException unavailable) {
                 org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
                         .warn("Поисковый вызов TikTok для новости #{} недоступен",news);
@@ -289,7 +294,7 @@ public class VideoSuggestions {
         }
         try {
             var indexedPolicy=steadyfetch ? new Policies.Policy(policy.id(),policy.weights(),50) : policy;
-            for (var pick:rank(news,queries,indexedPolicy,rows,"tiktok-index/")) {
+            for (var pick:rank(news,queries,indexedPolicy,rows,steadyfetch ? "steadyfetch/" : "tiktok-index/")) {
                 var file=materialize(pick,news,indexed);
                 if (file!=null && ready(file)) {
                     shown.add(file);
@@ -424,13 +429,39 @@ public class VideoSuggestions {
                     String.join(" ",context)+" / "+String.join(" / ",queries)
                             +" / При равной смысловой уместности предпочитай русский звук, русскую озвучку, затем сцены без речи. Не определяй язык по названию.",
                     rows.stream().map(m -> new BatchVideoRanker.Candidate(m.key(),
-                            m.clip().caption().substring(0,Math.min(450,m.clip().caption().length())),
+                            rankCaption(m.clip(),source),
                             m.clip().seconds(),m.clip().views())).toList(),policy,semanticBudget));
+        }
+        if (source.equals("steadyfetch/")) {
+            for (var row:rows) {
+                var rating=ratings.get(row.key());
+                if (rating==null) {
+                    org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
+                            .info("Steadyfetch #{} ролик {}: нет подтверждённой оценки Flash",news,row.clip().id());
+                } else {
+                    int score=policy.hundredths(rating.scores());
+                    org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
+                            .info("Steadyfetch #{} ролик {}: балл {}/10000, уверенность {}, порог {}/100",
+                                    news,row.clip().id(),score,rating.confidence(),policy.threshold());
+                }
+            }
         }
         return rows.stream().filter(m->ratings.containsKey(m.key()) && ratings.get(m.key()).confidence()>=.6)
                 .map(m->new VideoSelection.Pick(m.source(),m.clip(),policy.hundredths(ratings.get(m.key()).scores())))
                 .filter(p->p.score()>=policy.threshold()*100)
                 .sorted(Comparator.comparingInt(VideoSelection.Pick::score).reversed()).toList();
+    }
+
+    private static String rankCaption(VideoProvider.Clip clip,String source) {
+        String caption=clip.caption();
+        if (source.equals("steadyfetch/")) {
+            caption=caption.substring(caption.indexOf(' ')+1);
+            int metadata=caption.indexOf(" | caption=");
+            if (metadata>=0 && metadata>300)
+                caption=caption.substring(0,300)+caption.substring(metadata);
+        }
+        int limit=source.equals("steadyfetch/") ? 650 : 450;
+        return caption.substring(0,Math.min(limit,caption.length()));
     }
 
     /** Local screening from wording and duration. No inference about unobserved content. */

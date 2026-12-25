@@ -27,10 +27,23 @@ final class TikTokIndexProvider implements VideoProvider {
     }
 
     List<Clip> inspect(List<Clip> candidates) {
+        var byUrl=new java.util.LinkedHashMap<String,Clip>();
+        candidates.stream().filter(ApprovedTikTok::sourceMatchesClip).limit(10)
+                .forEach(clip->byUrl.putIfAbsent(clip.caption().split(" ",2)[0],clip));
+        if (byUrl.isEmpty()) return List.of();
+
         var args=new ArrayList<>(List.of("inspect"));
-        candidates.stream().filter(ApprovedTikTok::sourceMatchesClip)
-                .map(clip->clip.caption().split(" ",2)[0]).distinct().limit(10).forEach(args::add);
-        return args.size()==1 ? List.of() : readResults(args.toArray(String[]::new));
+        args.addAll(byUrl.keySet());
+        var inspected=new ArrayList<Clip>();
+        for (var clip:readResults(args.toArray(String[]::new))) {
+            var parts=clip.caption().split(" ",2);
+            var original=byUrl.get(parts[0]);
+            if (original==null) continue;
+            String metadata=original.caption().substring(parts[0].length());
+            inspected.add(new Clip(clip.id(),parts[0]+" Речь: "+parts[1]+" "+metadata,clip.seconds(),
+                    original.views(),null,null,null,null,true));
+        }
+        return List.copyOf(inspected);
     }
 
     private List<Clip> readResults(String... args) {

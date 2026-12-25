@@ -25,6 +25,28 @@ class TikTokIndexProviderTest {
         assertTrue(ApprovedTikTok.sourceMatchesClip(result.getFirst()));
     }
 
+    @Test void inspectedVideoKeepsSearchDescriptionOnlyForMatchingIdentity() throws Exception {
+        Path fixture=Files.writeString(temp.resolve("inspect.py"),"""
+                import json
+                import sys
+                assert sys.argv[1:] == ["inspect", "https://www.tiktok.com/@demo/video/123456"]
+                print(json.dumps([
+                  dict(url=sys.argv[2], speech="Ну вот снова чистить машину", seconds=12, downloadEnabled=True),
+                  dict(url="https://www.tiktok.com/@other/video/234567", speech="Так бывает почти каждую пятницу", seconds=12, downloadEnabled=True)
+                ]))
+                """);
+        var clip=new VideoProvider.Clip("123456",
+                "https://www.tiktok.com/@demo/video/123456 | caption=Зимний скетч | hashtags=[снег]",
+                12,1200L,null,null,null);
+        var results=new TikTokIndexProvider("python3",fixture.toString()).inspect(java.util.List.of(clip));
+        assertEquals(1,results.size());
+        var result=results.getFirst();
+        assertTrue(ApprovedTikTok.sourceMatchesClip(result));
+        assertTrue(result.caption().contains("Ну вот снова чистить машину"));
+        assertTrue(result.caption().contains("Зимний скетч"));
+        assertEquals(1200L,result.views());
+    }
+
     @Test void missingHelperFallsThroughAndUntrustedUrlNeverDownloads() {
         var index=new TikTokIndexProvider("python3",temp.resolve("absent.py").toString());
         assertTrue(index.search("офисный юмор").isEmpty());
