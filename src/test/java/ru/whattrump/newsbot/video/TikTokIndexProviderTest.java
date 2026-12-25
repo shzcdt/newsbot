@@ -47,6 +47,22 @@ class TikTokIndexProviderTest {
         assertEquals(1200L,result.views());
     }
 
+    @Test void searchesDifferentScenesBeforeAlternativesAndOmitsProseWithoutGenre() {
+        var first=idea(90,"два ценника на машине","покупатель в автосалоне юмор","выбор машины скетч");
+        var second=idea(80,"таксист услышал цену скетч","неожиданный ценник юмор");
+        var third=idea(60,"механик оценивает ремонт реакция");
+        var association=new AssociationV41("событие","конфликт","эмоция","необычность","сценарий",
+                java.util.List.of(first,second,third));
+        assertEquals(java.util.List.of("покупатель в автосалоне юмор","таксист услышал цену скетч",
+                "механик оценивает ремонт реакция","выбор машины скетч"),association.tikTokQueries("Новые цены"));
+    }
+
+    private AssociationV41.Idea idea(int search,String... phrases) {
+        return new AssociationV41.Idea("реакция","Посетитель видит новый ценник и удивляется",
+                "hypothetical","неожиданный расход",java.util.List.of(phrases),java.util.List.of("price reaction"),
+                20,70,search,java.util.List.of(),"keep");
+    }
+
     @Test void missingHelperFallsThroughAndUntrustedUrlNeverDownloads() {
         var index=new TikTokIndexProvider("python3",temp.resolve("absent.py").toString());
         assertTrue(index.search("офисный юмор").isEmpty());

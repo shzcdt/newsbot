@@ -9,6 +9,7 @@ public record AssociationV41(String event,String conflict,String emotion,String 
     private static final Set<String> GENERIC = Set.of("funny meme","funny reaction","reaction meme","смешной мем","смешная реакция");
     private static final Pattern NEWS = Pattern.compile("\\b(news|breaking|reportage|press conference|новости|репортаж\\w*|пресс конференци\\w*)\\b");
     private static final Pattern REACTION = Pattern.compile("\\b(meme|sketch|reaction|comedy|parody|мем\\w*|скетч\\w*|реакци\\w*|комеди\\w*)\\b");
+    private static final Set<String> TIKTOK_GENRES = Set.of("юмор","скетч","реакция","пародия","комедия","мем");
 
     public record Idea(String mechanism,String scene,String reference,String link,List<String> ru,List<String> en,
                        int literal,int humor,int search,List<String> risks,String verdict) {}
@@ -76,6 +77,25 @@ public record AssociationV41(String event,String conflict,String emotion,String 
             }
         }
         return result.stream().sorted(Comparator.comparingInt(q->tokens(q).size())).limit(5).toList();
+    }
+
+    List<String> tikTokQueries(String headline) {
+        var scenes=ideas.stream()
+                .filter(idea->"keep".equals(idea.verdict()) && idea.literal()<65 && tokens(idea.scene()).size()>=4)
+                .filter(idea->idea.risks().stream().allMatch("generic"::equals))
+                .sorted(Comparator.comparingInt(Idea::search).reversed())
+                .map(idea->idea.ru().stream().map(AssociationV41::normalize)
+                        .filter(q->usable(q,headline) && tokens(q).size()<=7)
+                        .filter(q->!Collections.disjoint(tokens(q),TIKTOK_GENRES))
+                        .distinct().toList())
+                .filter(phrases->!phrases.isEmpty()).toList();
+        var result=new LinkedHashSet<String>();
+        for (var phrases:scenes) result.add(phrases.getFirst());
+        for (var phrases:scenes) {
+            if (result.size()>=4) break;
+            if (phrases.size()>1) result.add(phrases.get(1));
+        }
+        return List.copyOf(result);
     }
 
     private static boolean usable(String query,String headline) {

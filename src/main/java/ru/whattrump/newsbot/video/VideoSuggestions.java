@@ -81,8 +81,9 @@ public class VideoSuggestions {
     }
 
     public void prepare(long news,AssociationV41 assessment,String headline) {
-        List<String> queries=assessment.russianQueries(headline);
-        if (queries.isEmpty() && !autonomousTikTokActive()) queries=assessment.queries(headline).stream().limit(3).toList();
+        boolean autonomous=autonomousTikTokActive();
+        List<String> queries=autonomous ? assessment.tikTokQueries(headline) : assessment.russianQueries(headline);
+        if (queries.isEmpty() && !autonomous) queries=assessment.queries(headline).stream().limit(3).toList();
         var providers=new ArrayList<VideoProvider>();
         providers.add(new MediaLibrary(db,clock));
         var external=new ArrayList<VideoProvider>();
