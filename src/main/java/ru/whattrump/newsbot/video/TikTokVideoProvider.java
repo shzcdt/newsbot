@@ -69,14 +69,24 @@ public final class TikTokVideoProvider implements VideoProvider {
         String existingId=db.query("SELECT value FROM settings WHERE name=?",
                 (rs,row)->rs.getString(1),runSetting).stream().findFirst().orElse(null);
         transaction.executeWithoutResult(status -> {
+            boolean hasOperation=db.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM api_usage WHERE provider=? AND operation=?)
+                    """,Boolean.class,PROVIDER,operation);
+            if (!hasOperation && !ledger.reserve(operation,RUN_CAP))
+                throw new IllegalStateException("Нет резерва");
+            if (existingId!=null && !hasOperation)
+                throw new IllegalStateException("Запуск без записи расхода");
+            if (existingId==null && hasOperation)
+                throw new IllegalStateException("Нет ID уже оплаченного запуска");
             boolean hasPending=db.queryForObject("""
                     SELECT EXISTS(SELECT 1 FROM api_usage WHERE provider=? AND operation=? AND actual IS NULL)
                     """,Boolean.class,PROVIDER,operation);
-            if (!hasPending && !ledger.reserve(operation,RUN_CAP))
-                throw new IllegalStateException("Нет резерва");
+            if (hasOperation && !hasPending && !autonomous)
+                throw new IllegalStateException("Поиск уже оплачен");
             int pendingCount=db.queryForObject("SELECT count(*) FROM api_usage WHERE provider=? AND actual IS NULL",
                     Integer.class,PROVIDER);
-            if (pendingCount!=1) throw new IllegalStateException("Сверьте бюджет Steadyfetch");
+            if (pendingCount!=(hasPending?1:0))
+                throw new IllegalStateException("Сверьте бюджет Steadyfetch");
             if (autonomous) return;
             long total=db.queryForObject("""
                     SELECT sum(coalesce(actual,reserved)) FROM api_usage WHERE provider=?

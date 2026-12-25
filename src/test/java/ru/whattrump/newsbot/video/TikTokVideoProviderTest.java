@@ -68,7 +68,16 @@ class TikTokVideoProviderTest {
         assertThrows(IllegalStateException.class,()->client.searchBatch(List.of()));
         assertEquals(1,client.searchBatch(queries).size());
         assertEquals(queries,keywords);
-        assertThrows(IllegalStateException.class,()->client.searchBatch(List.of("другая фраза")));
+        assertEquals(1,client.searchBatch(List.of("другая фраза")).size());
+        assertEquals(1,starts);
+        assertEquals(6500,db.queryForObject("SELECT actual FROM api_usage",Long.class));
+    }
+
+    @Test void settledRunCanBeReadAgainWithoutAnotherActorOrReservation() {
+        var client=new TikTokVideoProvider(db,http,"fixture",1,100_000,100_000);
+        assertEquals(1,client.searchBatch(List.of("очередь скетч")).size());
+        assertEquals(6500,db.queryForObject("SELECT actual FROM api_usage",Long.class));
+        assertEquals(1,client.searchBatch(List.of("очередь скетч")).size());
         assertEquals(1,starts);
         assertEquals(6500,db.queryForObject("SELECT actual FROM api_usage",Long.class));
     }
