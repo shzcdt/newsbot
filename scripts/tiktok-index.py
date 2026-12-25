@@ -42,8 +42,14 @@ def metadata(url):
         with client(writesubtitles=True) as downloader:
             info = downloader.extract_info(url, download=False, process=False)
             seconds = int(info['duration'])
-            # Require both a platform download variant and author-attributed speech.
-            if not 3 <= seconds <= 60 or not any(f['format_id'] == 'download' for f in info['formats']):
+            # Inspect public playback. The search payload exposes no author-permission claim.
+            if not 3 <= float(info['duration']) <= 60 or not any(
+                f.get('vcodec') not in (None, 'none') and f.get('acodec') not in (None, 'none')
+                and 'download' not in (f.get('format_id') or '').lower()
+                and 'watermarked' not in (f.get('format_note') or '').lower()
+                and 0 < (f.get('height') or 0) <= 1280
+                for f in info.get('formats', [])
+            ):
                 return None
             if (info.get('track') or '').lower() not in ('original sound', 'оригинальный звук'):
                 return None
@@ -92,6 +98,9 @@ if __name__ == '__main__':
             case ['search', phrase]:
                 with concurrent.futures.ThreadPoolExecutor(4) as pool:
                     print(json.dumps([row for row in pool.map(metadata, public_links(phrase)) if row][:8]))
+            case ['inspect', *urls] if 1 <= len(urls) <= 10 and all(URL.fullmatch(url) for url in urls):
+                with concurrent.futures.ThreadPoolExecutor(4) as pool:
+                    print(json.dumps([row for row in pool.map(metadata, urls) if row][:8]))
             case ['download', url, output]:
                 download(url, output)
             case _:

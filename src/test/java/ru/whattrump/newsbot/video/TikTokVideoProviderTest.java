@@ -16,11 +16,13 @@ class TikTokVideoProviderTest {
     final ObjectMapper json=new ObjectMapper();
     int starts;
     boolean pending;
+    Object keywords;
     final MetadataHttp http=new MetadataHttp() {
         @Override JsonNode request(String url,String header,String credential,Object body) {
             assertEquals("Authorization",header);
             if (body!=null) {
                 starts++;
+                keywords=((Map<?,?>)body).get("keywords");
                 assertTrue(url.contains("maxTotalChargeUsd=0.05"));
                 assertEquals(false,((Map<?,?>)body).get("transcripts"));
                 assertEquals(10,((Map<?,?>)body).get("maxResults"));
@@ -58,6 +60,27 @@ class TikTokVideoProviderTest {
         assertThrows(IllegalStateException.class,()->client.search("react"));
         assertThrows(IllegalStateException.class,()->client.search("ещё"));
         assertEquals(1,starts);
+    }
+
+    @Test void autonomousSearchBatchesQueriesAndReservesOnlyOncePerNews() {
+        var client=new TikTokVideoProvider(db,http,"fixture",1,100_000,100_000);
+        var queries=List.of("реакция водителя","чистим машину от снега");
+        assertThrows(IllegalStateException.class,()->client.searchBatch(List.of()));
+        assertEquals(1,client.searchBatch(queries).size());
+        assertEquals(queries,keywords);
+        assertThrows(IllegalStateException.class,()->client.searchBatch(List.of("другая фраза")));
+        assertEquals(1,starts);
+        assertEquals(6500,db.queryForObject("SELECT actual FROM api_usage",Long.class));
+    }
+
+    @Test void autonomousTimeoutRetainsReservationAndBlocksNextNews() {
+        pending=true;
+        var first=new TikTokVideoProvider(db,http,"fixture",1,100_000,100_000);
+        var next=new TikTokVideoProvider(db,http,"fixture",2,100_000,100_000);
+        assertThrows(IllegalStateException.class,()->first.searchBatch(List.of("первая фраза")));
+        assertThrows(IllegalStateException.class,()->next.searchBatch(List.of("вторая фраза")));
+        assertEquals(1,starts);
+        assertEquals(50_000,db.queryForObject("SELECT reserved FROM api_usage WHERE actual IS NULL",Long.class));
     }
 
     @Test void uncertainBlocksAfterRestart() {

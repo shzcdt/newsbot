@@ -23,8 +23,19 @@ final class TikTokIndexProvider implements VideoProvider {
 
     @Override public List<Clip> search(String phrase) {
         if (phrase.isBlank() || phrase.length()>120) return List.of();
+        return readResults("search",phrase);
+    }
+
+    List<Clip> inspect(List<Clip> candidates) {
+        var args=new ArrayList<>(List.of("inspect"));
+        candidates.stream().filter(ApprovedTikTok::sourceMatchesClip)
+                .map(clip->clip.caption().split(" ",2)[0]).distinct().limit(10).forEach(args::add);
+        return args.size()==1 ? List.of() : readResults(args.toArray(String[]::new));
+    }
+
+    private List<Clip> readResults(String... args) {
         try {
-            var json=new ObjectMapper().readTree(run(65,"search",phrase));
+            var json=new ObjectMapper().readTree(run(65,args));
             var clips=new ArrayList<Clip>();
             if (!json.isArray() || json.size()>8) return List.of();
             for (var item:json) {
@@ -56,7 +67,7 @@ final class TikTokIndexProvider implements VideoProvider {
         Process process=null;
         try {
             var builder=new ProcessBuilder(command).redirectOutput(result.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
-            builder.environment().keySet().removeIf(k->!List.of("PATH","LANG","LC_ALL","SSL_CERT_FILE").contains(k));
+            builder.environment().keySet().removeIf(k->!List.of("PATH","LANG","LC_ALL","SSL_CERT_FILE","HTTPS_PROXY","HTTP_PROXY","NO_PROXY").contains(k));
             process=builder.start();
             if (!process.waitFor(timeout,TimeUnit.SECONDS) || process.exitValue()!=0 || Files.size(result)>65536)
                 throw new IOException("Процесс TikTok не завершил операцию");

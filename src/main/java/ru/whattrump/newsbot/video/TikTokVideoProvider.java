@@ -27,6 +27,16 @@ public final class TikTokVideoProvider implements VideoProvider {
         this.ledger=new BudgetLedger(db,Clock.systemUTC(),PROVIDER,limit,limit);
     }
 
+    TikTokVideoProvider(JdbcTemplate db, MetadataHttp http, String token, long news,
+                        long daily, long monthly) {
+        this.db=db;
+        this.http=http;
+        this.token=token;
+        this.news=news;
+        this.limit=0;
+        this.ledger=new BudgetLedger(db,Clock.systemUTC(),PROVIDER,daily,monthly);
+    }
+
     public Source source() { return Source.TIKTOK; }
 
     private JsonNode call(String path,Object input) {
@@ -40,24 +50,35 @@ public final class TikTokVideoProvider implements VideoProvider {
     }
 
     public List<Clip> search(String phrase) {
-        if (token==null || token.isBlank() || phrase.isBlank() || phrase.length()>100 || phrase.contains("://"))
+        return search(List.of(phrase), false);
+    }
+
+    List<Clip> searchBatch(List<String> phrases) {
+        return search(phrases, true);
+    }
+
+    private List<Clip> search(List<String> phrases, boolean autonomous) {
+        if (token==null || token.isBlank() || phrases.isEmpty() || phrases.size()>4 ||
+                phrases.stream().anyMatch(phrase->phrase.isBlank() || phrase.length()>100 || phrase.contains("://")))
             throw new IllegalStateException("Поиск недоступен");
-        String operation="tt/"+news+"/"+HashUtil.sha256(phrase);
+        String operation="tt/"+news+"/"+(autonomous ? "autonomous" : HashUtil.sha256(phrases.getFirst()));
         var transaction=new org.springframework.transaction.support.TransactionTemplate(
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(
                         Objects.requireNonNull(db.getDataSource())));
         transaction.executeWithoutResult(status -> {
             if (!ledger.reserve(operation,RUN_CAP)) throw new IllegalStateException("Нет резерва");
+            int pending=db.queryForObject("SELECT count(*) FROM api_usage WHERE provider=? AND actual IS NULL",
+                    Integer.class,PROVIDER);
+            if (pending!=1) throw new IllegalStateException("Сверьте бюджет Steadyfetch");
+            if (autonomous) return;
             long total=db.queryForObject("""
                     SELECT sum(coalesce(actual,reserved)) FROM api_usage WHERE provider=?
                     """,Long.class,PROVIDER);
-            int pending=db.queryForObject("SELECT count(*) FROM api_usage WHERE provider=? AND actual IS NULL",
-                    Integer.class,PROVIDER);
-            if (total>limit || pending!=1) throw new IllegalStateException("Сверьте бюджет пилота");
+            if (total>limit) throw new IllegalStateException("Сверьте бюджет пилота");
         });
         try {
             var run=call("acts/steadyfetch~tiktok-keyword-search/runs?maxTotalChargeUsd=0.05&timeout=45&waitForFinish=8",
-                    Map.of("keywords",List.of(phrase),"maxResults",10,"maxEmptyPages",1,"transcripts",false)).path("data");
+                    Map.of("keywords",phrases,"maxResults",10,"maxEmptyPages",1,"transcripts",false)).path("data");
             String id=identifier(run,"id");
             // Сохраняем ID отдельно от неизменного ключа идемпотентности.
             db.update("INSERT INTO settings(name,value,updated_at) VALUES(?,?,?)",

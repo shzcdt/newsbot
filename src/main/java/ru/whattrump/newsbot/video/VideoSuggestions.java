@@ -33,8 +33,22 @@ public class VideoSuggestions {
     @Value("${app.v2.tiktok-index-enabled:false}") private boolean tikTokIndex;
     @Value("${app.v2.tiktok-index-python:python3}") private String tikTokPython;
     @Value("${app.v2.tiktok-index-script:scripts/tiktok-index.py}") private String tikTokScript;
+    @Value("${app.v2.tiktok-index-steadyfetch:false}") private boolean steadyfetch;
     private TikTokIndexProvider index() { return new TikTokIndexProvider(tikTokPython,tikTokScript); }
-    private boolean indexActive() { return tikTokIndex && settings.validPilot() && semantic!=null; }
+    @Value("${app.v2.steadyfetch-daily-microusd:0}") private long steadyfetchDaily;
+    @Value("${app.v2.steadyfetch-monthly-microusd:0}") private long steadyfetchMonthly;
+    @Value("${app.v2.tiktok-download:false}") private boolean indexedDownload;
+    @Value("${app.v2.tiktok-editor-preview:false}") private boolean indexedPreview;
+
+    public boolean autonomousTikTokActive() {
+        return tikTokIndex && steadyfetch && indexedDownload && indexedPreview && verified!=null && semantic!=null
+                && steadyfetchDaily>=50_000 && steadyfetchMonthly>=50_000
+                && (settings.pilot() ? settings.validPilot() : "admin".equals(settings.publishMode()));
+    }
+
+    private boolean indexActive() {
+        return steadyfetch ? autonomousTikTokActive() : tikTokIndex && settings.validPilot() && semantic!=null;
+    }
     private BatchVideoRanker semantic;
     private ru.whattrump.newsbot.ops.BudgetLedger semanticBudget;
 
@@ -68,7 +82,7 @@ public class VideoSuggestions {
 
     public void prepare(long news,AssociationV41 assessment,String headline) {
         List<String> queries=assessment.russianQueries(headline);
-        if (queries.isEmpty()) queries=assessment.queries(headline).stream().limit(3).toList();
+        if (queries.isEmpty() && !autonomousTikTokActive()) queries=assessment.queries(headline).stream().limit(3).toList();
         var providers=new ArrayList<VideoProvider>();
         providers.add(new MediaLibrary(db,clock));
         var external=new ArrayList<VideoProvider>();
@@ -90,7 +104,7 @@ public class VideoSuggestions {
                     }
                 }
             });
-        } else if (!indexActive() && tikTok && limit>=50_000 && limit<=100000)
+        } else if (!steadyfetch && !indexActive() && tikTok && limit>=50_000 && limit<=100000)
             external.add(new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,limit));
         if (allowYouTube) external.addFirst(new YouTubeDataProvider(http,System.getenv("YOUTUBE_API_KEY")));
         if ("tiktok".equals(settings.get("video.first"))) Collections.reverse(external);
@@ -246,8 +260,24 @@ public class VideoSuggestions {
     private boolean prepareIndexed(long news,List<String> queries,Policies.Policy policy,
             Map<String,String> provenance,List<VideoSelection.Pick> shown,Set<String> seen,TikTokIndexProvider indexed) {
         var rows=new ArrayList<VideoSelection.Metadata>();
-        for (String phrase:queries.stream().distinct().limit(6).toList()) {
-            for (var clip:indexed.search(phrase)) {
+        var batches=new LinkedHashMap<String,List<VideoProvider.Clip>>();
+        if (steadyfetch) {
+            var phrases=queries.stream().filter(phrase->!phrase.isBlank() && phrase.length()<=100
+                    && !phrase.contains("://")).distinct().limit(4).toList();
+            if (phrases.isEmpty()) return false;
+            try {
+                var search=new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,
+                        steadyfetchDaily,steadyfetchMonthly);
+                batches.put(String.join(" / ",phrases),indexed.inspect(search.searchBatch(phrases)));
+            } catch (IllegalStateException unavailable) {
+                org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
+                        .warn("Поисковый вызов TikTok для новости #{} недоступен",news);
+                return false;
+            }
+        }
+        var phrases=steadyfetch ? List.copyOf(batches.keySet()) : queries.stream().distinct().limit(6).toList();
+        for (String phrase:phrases) {
+            for (var clip:steadyfetch ? batches.get(phrase) : indexed.search(phrase)) {
                 if (rows.size()==12) break;
                 var row=new VideoSelection.Metadata(VideoProvider.Source.TIKTOK,clip);
                 if (seen.add(row.key())) {
@@ -258,7 +288,8 @@ public class VideoSuggestions {
             if (rows.size()==12) break;
         }
         try {
-            for (var pick:rank(news,queries,policy,rows,"tiktok-index/")) {
+            var indexedPolicy=steadyfetch ? new Policies.Policy(policy.id(),policy.weights(),50) : policy;
+            for (var pick:rank(news,queries,indexedPolicy,rows,"tiktok-index/")) {
                 var file=materialize(pick,news,indexed);
                 if (file!=null && ready(file)) {
                     shown.add(file);

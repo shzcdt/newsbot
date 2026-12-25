@@ -64,7 +64,7 @@ public class AssociationPreview {
 
     boolean enabled() { return enabled; }
 
-    /** Preview persists metadata for review. It does not choose or download videos. */
+    /** Готовит ассоциации и передаёт их настроенному подбору редакторских видео. */
     void observe(News news) {
         if (!enabled || "true".equals(settings.get("v2.pause.associations")) || news.getPublishedAt()==null) return;
         try {
@@ -73,8 +73,11 @@ public class AssociationPreview {
                     SELECT p.version,p.body FROM editorial_active a JOIN editorial_profiles p ON a.version=p.version
                     WHERE p.available<?
                     """,(rs,i)->new Profile(rs.getString(1),rs.getString(2)),before.toEpochMilli());
-            if (active.isEmpty()) return;
-            var profile=active.getFirst();
+            boolean autonomous=videos.autonomousTikTokActive();
+            if (active.isEmpty() && !autonomous) return;
+            var profile=active.isEmpty()
+                    ? new Profile("steadyfetch-default","Короткие русскоязычные разговорные видеореакции.")
+                    : active.getFirst();
             String cluster=news.getHash()==null || news.getHash().isBlank() ? "news/"+news.getId() : news.getHash();
             var examples=editorial.examples(cluster,news.getTitle(),before,true).stream()
                                         .map(e->e.decision().name()+": "+e.text().substring(0,Math.min(260,e.text().length()))).toList();
@@ -91,7 +94,16 @@ public class AssociationPreview {
                     activePatterns=new MemePatterns(bundle.get().getKey(),List.copyOf(selected));
                 }
             }
-            String revision=AssociationGenerator.VERSION+"/"+activePatterns.version()+"/"+
+            String profileBody=profile.body();
+            if (autonomous) {
+                profileBody+="""
+
+                        Для русскоязычных видео предложи разные короткие запросы на разговорные бытовые сценки.
+                        Ищи комический контраст и реакцию на ситуацию. Не повторяй заголовок, дату, название города
+                        или формулировку новостной сводки. Риск news отмечай для сводок, а не для самостоятельных сценок.
+                        """;
+            }
+            String revision=(autonomous ? "steadyfetch-v1/" : "")+AssociationGenerator.VERSION+"/"+activePatterns.version()+"/"+
                     ru.whattrump.newsbot.ranking.ShadowReplay.snapshot(news);
             var prior=db.queryForList("""
                     SELECT response FROM association_previews WHERE news_id=? AND profile=? AND prompt=?
@@ -99,7 +111,7 @@ public class AssociationPreview {
             ru.whattrump.newsbot.video.AssociationV41 answer;
             if (prior.isEmpty()) {
                 answer=generator.generate("news/"+news.getId()+"/"+profile.version()+"/"+revision,news.getTitle(),
-                        java.util.Objects.toString(news.getText(),""),profile.version(),profile.body(),activePatterns.version(),activePatterns.descriptions(),java.util.stream.Stream.concat(examples.stream(),
+                        java.util.Objects.toString(news.getText(),""),profile.version(),profileBody,activePatterns.version(),activePatterns.descriptions(),java.util.stream.Stream.concat(examples.stream(),
                                 editorial.historicalStyle(news.getTitle(),news.getText(),before).stream()
                                 .map(t->"Публичный пример стиля без редакторской оценки: "+t)).toList(),budget);
                 db.update("""
