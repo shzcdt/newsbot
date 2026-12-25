@@ -447,10 +447,16 @@ public class VideoSuggestions {
                 }
             }
         }
-        return rows.stream().filter(m->ratings.containsKey(m.key()) && ratings.get(m.key()).confidence()>=.6)
+        double confidenceFloor=confidenceFloor(source);
+        return rows.stream().filter(m->ratings.containsKey(m.key())
+                        && ratings.get(m.key()).confidence()>=confidenceFloor)
                 .map(m->new VideoSelection.Pick(m.source(),m.clip(),policy.hundredths(ratings.get(m.key()).scores())))
                 .filter(p->p.score()>=policy.threshold()*100)
                 .sorted(Comparator.comparingInt(VideoSelection.Pick::score).reversed()).toList();
+    }
+
+    static double confidenceFloor(String source) {
+        return source.equals("steadyfetch/") ? .5 : .6;
     }
 
     private static String rankCaption(VideoProvider.Clip clip,String source) {

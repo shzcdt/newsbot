@@ -18,6 +18,12 @@ class BatchVideoRankerTest {
                 """.formatted(id,SCORES,reject,evidence);
     }
 
+    @Test void confidenceFloorIsSpecificToVerifiedTikTokMetadata() {
+        assertEquals(.5,VideoSuggestions.confidenceFloor("steadyfetch/"));
+        assertEquals(.6,VideoSuggestions.confidenceFloor("tiktok-index/"));
+        assertEquals(.6,VideoSuggestions.confidenceFloor(""));
+    }
+
     @Test void evidenceAndEmptyResult() {
         var policy=Policies.VIDEO1;
         assertTrue(BatchVideoRanker.validate(answer("x",false,"очередь"),clips,policy).containsKey("x"));
