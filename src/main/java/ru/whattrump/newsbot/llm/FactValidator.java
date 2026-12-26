@@ -33,6 +33,19 @@ public class FactValidator {
         return missing.isEmpty();
     }
 
+    /** Строгий путь для структурированного рерайта. */
+    public boolean grounded(String source, String post) {
+        if (source == null || post == null || post.isBlank()) return false;
+        return numbers(source).equals(numbers(post));
+    }
+
+    private Set<String> numbers(String text) {
+        Set<String> values = new LinkedHashSet<>();
+        Matcher matcher = NUM.matcher(text);
+        while (matcher.find()) values.add(matcher.group().replace(',', '.'));
+        return values;
+    }
+
     private boolean contains(String out, String token) {
         Pattern p = Pattern.compile("(?<!\\d)" + Pattern.quote(token) + "(?!\\d)");
         return p.matcher(out).find();

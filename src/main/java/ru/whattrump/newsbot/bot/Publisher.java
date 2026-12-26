@@ -12,22 +12,22 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import ru.whattrump.newsbot.config.AppProperties;
-import ru.whattrump.newsbot.llm.EmbeddingClient;
+import ru.whattrump.newsbot.store.PublicationLedger;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.whattrump.newsbot.ops.RuntimeSettings;
 import ru.whattrump.newsbot.store.Draft;
 import ru.whattrump.newsbot.store.DraftRepository;
-import ru.whattrump.newsbot.store.EmbedUtil;
+
 import ru.whattrump.newsbot.store.News;
 import ru.whattrump.newsbot.store.NewsRepository;
 import ru.whattrump.newsbot.store.OwnPost;
 import ru.whattrump.newsbot.store.OwnPostRepository;
 import ru.whattrump.newsbot.util.HashUtil;
 
-import java.io.File;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
-/** Публикация утверждённого черновика в канал (бот-админ): видео → фото → текст */
+/** Публикация утверждённого черновика в канал (бот-админ): один подтверждённый вариант */
 @Service
 public class Publisher {
 
@@ -39,12 +39,13 @@ public class Publisher {
     private final DraftRepository draftRepo;
     private final NewsRepository newsRepo;
     private final OwnPostRepository ownRepo;
-    private final EmbeddingClient embeddings;
+    private final PublicationLedger ledger;
+    private final TransactionTemplate tx;
     private final RuntimeSettings runtime;
     private final boolean publishEnabled;
 
     public Publisher(AppProperties props, BotService bot, DraftRepository draftRepo,
-                     NewsRepository newsRepo, OwnPostRepository ownRepo, EmbeddingClient embeddings,
+                     NewsRepository newsRepo, OwnPostRepository ownRepo, PublicationLedger ledger, TransactionTemplate tx,
                      RuntimeSettings runtime,
                      @Value("${app.publish-enabled:false}") boolean publishEnabled) {
         this.props = props;
@@ -52,12 +53,13 @@ public class Publisher {
         this.draftRepo = draftRepo;
         this.newsRepo = newsRepo;
         this.ownRepo = ownRepo;
-        this.embeddings = embeddings;
+        this.ledger = ledger;
+        this.tx = tx;
         this.runtime = runtime;
         this.publishEnabled = publishEnabled;
     }
 
-    public void publish(Draft d) {
+    void publish(Draft d, String confirmation) {
         // 🔒 Предохранитель: пока app.publish-enabled=false, в канал не уходит НИЧЕГО
         if (!publishEnabled) {
             log.warn("ПУБЛИКАЦИЯ ЗАБЛОКИРОВАНА (publish-enabled=false), черновик #{} не отправлен", d.getId());
@@ -77,22 +79,48 @@ public class Publisher {
             return;
         }
         News n = newsRepo.findById(d.getNewsId() == null ? -1 : d.getNewsId()).orElse(null);
-        String text = trimCaption(d.getText() + BotService.SIGNATURE);
+        String text = d.getText() + runtime.signature();
+        var media = ledger.media(d);
+        int limit = media != null ? CAPTION_MAX : 4096;
+        if (text.length()>limit) {
+            bot.notifyEditor("Текст не помещается в подтверждённый формат");
+            return;
+        }
 
         if ("manual".equalsIgnoreCase(runtime.publishMode())) {
             log.info("Ручной режим: черновик #{} уже в личке без кнопок — опубликуйте пересылкой", d.getId());
             return;
         }
 
-        SendResponse resp = sendToChannel(d, text);
-
-        if (resp == null || !resp.isOk()) {
-            log.warn("Публикация не удалась: {}", resp == null ? "нет ответа" : resp.description());
-            bot.notifyEditor("⚠️ Не смог опубликовать черновик #" + d.getId() + " — попробуйте ещё раз");
+        if (media == null && (d.getImageUrl() != null || d.getVideoPath() != null)) {
+            bot.notifyEditor("Медиа не закреплено за карточкой. Запросите обновлённую карточку.");
             return;
         }
+        if (!ledger.advance(d, confirmation, "pubok", ledger.token(), media)) return;
+        long msgId;
+        try {
+            SendResponse resp = sendToChannel(media, text);
+            if (resp == null || !resp.isOk() || resp.message() == null) {
+                throw new IllegalStateException("Нет подтверждения доставки");
+            }
+            msgId = resp.message().messageId();
+            tx.executeWithoutResult(status -> persist(d, n, msgId));
+        } catch (RuntimeException error) {
+            log.error("Неопределённый результат публикации #{}", d.getId());
+            ledger.finish(d, null);
+            bot.notifyEditor("⚠️ Проверьте канал вручную для #" + d.getId() + ". Повтор заблокирован.");
+            return;
+        }
+        if (d.getTgMessageId() != null) {
+            bot.execute(new EditMessageReplyMarkup(props.editorChatId(),
+                    d.getTgMessageId().intValue()).replyMarkup(new InlineKeyboardMarkup()));
+        }
+        bot.notifyEditor("✅ Опубликовано: https://t.me/" + props.channelUsername() + "/" + msgId);
+        log.info("Опубликовано: https://t.me/{}/{}", props.channelUsername(), msgId);
+    }
 
-        long msgId = resp.message().messageId();
+    private void persist(Draft d, News n, long msgId) {
+        ledger.finish(d, msgId);
         d.setChannelMessageId(msgId);
         d.setStatus("published");
         draftRepo.save(d);
@@ -111,25 +139,12 @@ public class Publisher {
         op.setPublishedAt(LocalDateTime.now(ZoneOffset.UTC));
         op.setHash(HashUtil.sha256(t));
         op.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        if (embeddings.enabled()) {
-            float[] v = embeddings.embed(t);
-            if (v != null) {
-                op.setEmbedding(EmbedUtil.toBytes(v));
-            }
-        }
         ownRepo.save(op);
-
-        if (d.getTgMessageId() != null) {
-            bot.execute(new EditMessageReplyMarkup(props.editorChatId(),
-                    d.getTgMessageId().intValue()).replyMarkup(new InlineKeyboardMarkup()));
-        }
-        bot.notifyEditor("✅ Опубликовано: https://t.me/" + props.channelUsername() + "/" + msgId);
-        log.info("Опубликовано: https://t.me/{}/{}", props.channelUsername(), msgId);
     }
 
     /** Удалить наш пост из канала (кнопка в панели: пост всплыл плохим) */
     public boolean deleteChannelPost(Draft d) {
-        if (d == null || d.getChannelMessageId() == null || !bot.enabled()) {
+        if (!publishEnabled || d == null || d.getChannelMessageId() == null || !bot.enabled()) {
             return false;
         }
         var resp = bot.execute(new DeleteMessage("@" + props.channelUsername(),
@@ -141,33 +156,11 @@ public class Publisher {
         return ok;
     }
 
-    /** Приоритет носителя: мем-видео → фото → чистый текст; деградация без потери поста */
-    private SendResponse sendToChannel(Draft d, String text) {
-        SendResponse resp = null;
-        if (d.getVideoPath() != null && new File(d.getVideoPath()).isFile()) {
-            resp = bot.execute(new SendVideo("@" + props.channelUsername(),
-                    new File(d.getVideoPath())).caption(text).supportsStreaming(true));
-            if (resp != null && resp.isOk()) {
-                return resp;
-            }
-            log.warn("Видео не опубликовалось ({}), пробую фото/текстом",
-                    resp.description() != null ? resp.description() : "нет ответа");
-        }
-        if (d.getImageUrl() != null) {
-            resp = bot.execute(new SendPhoto("@" + props.channelUsername(), d.getImageUrl()).caption(text));
-            if (resp != null && resp.isOk()) {
-                return resp;
-            }
-            log.warn("Фото не опубликовалось в канал ({}), публикую текстом",
-                    resp == null ? "нет ответа" : resp.description());
-        }
-        return bot.execute(new SendMessage("@" + props.channelUsername(), text));
-    }
-
-    private String trimCaption(String s) {
-        if (s == null) {
-            return "";
-        }
-        return s.length() <= CAPTION_MAX ? s : s.substring(0, CAPTION_MAX - 3) + "…";
+    private SendResponse sendToChannel(ru.whattrump.newsbot.store.MediaSnapshot snapshot, String text) {
+        String channel = "@" + props.channelUsername();
+        if (snapshot == null) return bot.execute(new SendMessage(channel, text));
+        if ("video".equals(snapshot.kind()))
+            return bot.execute(new SendVideo(channel, snapshot.payload()).caption(text).supportsStreaming(true));
+        return bot.execute(new SendPhoto(channel, snapshot.payload()).caption(text));
     }
 }

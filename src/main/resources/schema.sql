@@ -82,9 +82,3 @@ CREATE INDEX IF NOT EXISTS idx_own_published   ON own_posts(published_at);
 CREATE INDEX IF NOT EXISTS idx_images_status   ON images(status);
 CREATE INDEX IF NOT EXISTS idx_images_phash    ON images(phash);
 CREATE INDEX IF NOT EXISTS idx_image_tags_tag  ON image_tags(tag);
-
-CREATE TABLE IF NOT EXISTS settings (
-    name        TEXT PRIMARY KEY,
-    value       TEXT,
-    updated_at  TEXT
-);

@@ -32,4 +32,20 @@ class FactValidatorTest {
     void commaAndDotAreEquivalent() {
         assertTrue(v.isValid("Инфляция 8,3% за год", "", "Годовая инфляция — 8.3%"));
     }
+
+    @Test
+    void structuredPostSeparatesCommentary() {
+        var item = new ru.whattrump.newsbot.store.News();
+        item.setTitle("Ставка 12%");
+        item.setText("Решение ЦБ");
+        String body = """
+                {"lead":"Ставка 12%","details":[],"attribution":"Решение ЦБ","irony":"Комментарий"}
+                """;
+        var post = RewriteService.format(item,body);
+        assertFalse(post.text().contains("Комментарий"));
+        assertTrue(post.evidence().contains("Решение ЦБ"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> RewriteService.format(item,body.replace("12%","18%")));
+        assertFalse(v.grounded("Текст 15", "Текст 15 45"));
+    }
 }

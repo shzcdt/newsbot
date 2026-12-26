@@ -1,0 +1,12 @@
+use_default_settings:
+  engines:
+    keep_only:
+      - bing videos
+      - startpage
+search:
+  formats:
+    - html
+    - json
+server:
+  limiter: false
+  image_proxy: false

@@ -1,7 +1,7 @@
 # ============================================================
 #  ЕДИНСТВЕННЫЙ ФАЙЛ НАСТРОЕК БОТА
 #  Правится без кода: окно работы, источники, стоп-слова и т.д.
-#  Ключи — НЕ здесь, а в файле .env (рядом с run.sh)
+#  Ключи — НЕ здесь, а в файле .env (рядом с compose.yaml)
 # ============================================================
 
 spring:
@@ -23,10 +23,19 @@ spring:
 
 server:
   port: 8080                      # Mission Control: http://localhost:8080
-  address: 127.0.0.1              # панель без авторизации — только localhost;
+  address: 127.0.0.1              # панель с авторизацией — только localhost;
                                   # на сервере доступ по SSH: ssh -L 8080:localhost:8080
 
 app:
+  v2:
+    searxng-url: ""
+    tiktok-index-enabled: false
+    tiktok-index-steadyfetch: false
+    steadyfetch-daily-microusd: 0
+    steadyfetch-monthly-microusd: 0
+    # APISmith KV video retrieval is opt-in; its API cap does not cover platform storage/transfer.
+    apify-tiktok-files: false
+    apify-tiktok-file-limit-microusd: 0
   # Таймзона для окна работы и планировщика
   timezone: Europe/Moscow
 
@@ -34,15 +43,16 @@ app:
   channel-username: WhatTrumpTalking
 
   # Ваш chat_id для черновиков
-  editor-chat-id: ${EDITOR_CHAT_ID:1099856732}
+  editor-chat-id: ${EDITOR_CHAT_ID:0}
 
   # admin = бот публикует по кнопке; manual = присылает в личку, публикуете сами;
-  # auto = публикует сразу после валидации фактов (Mission Control, без кнопок)
+  # старое значение auto обрабатывается как admin
   publish-mode: admin
 
   # 🔒 ГЛАВНЫЙ ПРЕДОХРАНИТЕЛЬ: false = в канал не уходит НИЧЕГО, даже по кнопке.
   # Включить публикацию: поставить true и перезапустить
-  publish-enabled: true
+  publish-enabled: false
+  channel-signature: "${APP_CHANNEL_SIGNATURE:👉 О Чём Говорит Трамп? Подписаться}"
 
   # Планировщик (cron): циклы каждые 30 мин внутри окна 14:00-16:00, Пн-Пт;
   # ингест источников — раз в час всегда (чтобы дайджест и дедуп видели всю неделю)
@@ -190,7 +200,7 @@ bot:
 deepseek:
   api-key: ${DEEPSEEK_API_KEY:}
   base-url: https://api.deepseek.com
-  model: deepseek-chat
+  model: deepseek-flash
 
 ollama:
   base-url: http://localhost:11434

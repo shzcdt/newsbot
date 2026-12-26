@@ -1,0 +1,36 @@
+# Copy outside Git to your isolated pilot directory. This example starts closed.
+server.address=127.0.0.1
+app.publish-enabled=false
+app.publish-mode=admin
+app.pilot.enabled=true
+app.pilot.editor-chat-id=0
+app.editor-chat-id=0
+# A placeholder only. Do not copy the main channel handle.
+app.channel-username=pilot_publication_disabled
+app.cycle-cron=-
+app.ingest-cron=-
+app.digest-cron=-
+app.backup-cron=-
+app.dedup.embeddings=false
+app.v2.news-assessment=true
+app.v2.associations-preview=true
+app.v2.video-semantic=true
+app.v2.youtube-metadata=false
+app.v2.tiktok-download=false
+app.v2.tiktok-editor-preview=false
+app.v2.scrapingmonkey-enabled=false
+app.v2.scrapingmonkey-limit-microusd=0
+app.v2.youtube-download-permitted=false
+app.v2.approved-media-directory=./data/approved
+app.v2.structured-rewrite=false
+# Fill only after the amount and routes have been approved.
+deepseek.total-daily-microusd=0
+deepseek.total-monthly-microusd=0
+deepseek.legacy-daily-microusd=0
+deepseek.legacy-monthly-microusd=0
+app.v2.news-daily-microusd=0
+app.v2.news-monthly-microusd=0
+app.v2.associations-daily-microusd=0
+app.v2.associations-monthly-microusd=0
+app.v2.video-daily-microusd=0
+app.v2.video-monthly-microusd=0

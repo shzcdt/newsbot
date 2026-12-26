@@ -10,9 +10,6 @@ import ru.whattrump.newsbot.source.SourceItem;
 import ru.whattrump.newsbot.source.TelegramSourceReader;
 import ru.whattrump.newsbot.store.EmbedUtil;
 import ru.whattrump.newsbot.store.News;
-import ru.whattrump.newsbot.store.NewsRepository;
-import ru.whattrump.newsbot.store.SeenHash;
-import ru.whattrump.newsbot.store.SeenHashRepository;
 import ru.whattrump.newsbot.util.HashUtil;
 
 import java.time.LocalDateTime;
@@ -31,22 +28,24 @@ public class IngestService {
     private final RssSourceReader rss;
     private final TelegramSourceReader tg;
     private final TopicFilter topicFilter;
-    private final NewsRepository newsRepo;
-    private final SeenHashRepository seenRepo;
+    private final NewsIntake intake;
     private final ru.whattrump.newsbot.llm.EmbeddingClient embeddings;
     private final RuntimeSettings runtime;
 
     public IngestService(AppProperties props, RssSourceReader rss, TelegramSourceReader tg,
-                         TopicFilter topicFilter, NewsRepository newsRepo, SeenHashRepository seenRepo,
+                         TopicFilter topicFilter, NewsIntake intake,
                          ru.whattrump.newsbot.llm.EmbeddingClient embeddings, RuntimeSettings runtime) {
         this.props = props;
         this.rss = rss;
         this.tg = tg;
         this.topicFilter = topicFilter;
-        this.newsRepo = newsRepo;
-        this.seenRepo = seenRepo;
+        this.intake = intake;
         this.embeddings = embeddings;
         this.runtime = runtime;
+    }
+
+    public boolean accepts(News item) {
+        return !topicFilter.isBlocked(item.getTitle(),item.getText());
     }
 
     public IngestStats ingest() {
@@ -69,10 +68,6 @@ public class IngestService {
                         continue;
                     }
                     String hash = HashUtil.sha256(it.title() + "\n" + it.text());
-                    if (seenRepo.existsById(hash) || newsRepo.findByUrl(it.url()).isPresent()) {
-                        dup++;
-                        continue;
-                    }
                     News n = new News();
                     n.setSource(src.name());
                     n.setTitle(truncate(it.title(), 1000));
@@ -89,8 +84,10 @@ public class IngestService {
                             n.setEmbedding(EmbedUtil.toBytes(v));
                         }
                     }
-                    newsRepo.save(n);
-                    seenRepo.save(new SeenHash(hash, now));
+                    if (!intake.insert(n)) {
+                        dup++;
+                        continue;
+                    }
                     srcAdded++;
                     added++;
                 } catch (Exception e) {

@@ -38,6 +38,27 @@ public class RuntimeSettings {
         this.props = props;
     }
 
+    @org.springframework.beans.factory.annotation.Value("${app.channel-signature:}")
+    private String configuredSignature = "";
+
+    @org.springframework.beans.factory.annotation.Value("${app.pilot.enabled:false}")
+    private boolean pilot;
+    @org.springframework.beans.factory.annotation.Value("${app.pilot.editor-chat-id:0}")
+    private long pilotChat;
+    @org.springframework.beans.factory.annotation.Value("${app.publish-enabled:false}")
+    private boolean publishEnabled;
+
+    public boolean pilot() { return pilot; }
+
+    public boolean validPilot() {
+        return pilot && !publishEnabled && pilotChat>0 && pilotChat==props.editorChatId()
+                && "admin".equals(publishMode()) && "shadow".equals(get("ranker.news.mode"));
+    }
+
+    public String signature() {
+        return configuredSignature.isBlank() ? "" : "\n\n" + configuredSignature.strip();
+    }
+
     public String get(String name) {
         return repo.findById(name).map(Setting::getValue).orElse(null);
     }
@@ -70,11 +91,12 @@ public class RuntimeSettings {
     /** Эффективный режим публикации: рантайм-значение > application.yml */
     public String publishMode() {
         String v = get(PUBLISH_MODE);
-        return (v == null || v.isBlank()) ? props.publishMode() : v;
+        String mode = (v == null || v.isBlank()) ? props.publishMode() : v;
+        return "manual".equalsIgnoreCase(mode) ? "manual" : "admin";
     }
 
     public void setPublishMode(String mode) {
-        if (mode == null || (!mode.equals("admin") && !mode.equals("manual") && !mode.equals("auto"))) {
+        if (mode == null || (!mode.equals("admin") && !mode.equals("manual"))) {
             clear(PUBLISH_MODE);
         } else {
             put(PUBLISH_MODE, mode);

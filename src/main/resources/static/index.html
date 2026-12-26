@@ -177,12 +177,12 @@
     <div class="card">
       <div class="line">
         <div><b>Режим публикации</b><br>
-          <span class="meta">auto — сразу в канал; admin — кнопки в личке; manual — пересылаете сами</span></div>
+          <span class="meta">admin — кнопки в личке; manual — пересылаете сами</span></div>
       </div>
       <div class="line">
         <select id="st-mode">
           <option value="admin">admin (кнопки)</option>
-          <option value="auto">auto (без кнопок)</option>
+
           <option value="manual">manual (пересылка)</option>
         </select>
         <button class="btn" onclick="saveMode()">ОК</button>
@@ -193,6 +193,42 @@
         <div><b>Мем-видео к постам</b><br><span class="meta">yt-dlp / YouTube, 3–90 с, ≤45 МБ</span></div>
         <div class="switch" id="st-video" onclick="toggleVideo()"></div>
       </div>
+    </div>
+    <div class="card">
+      <label for="st-ranker">Политика видеокандидатов</label>
+      <select id="st-ranker"><option value="video-v1">V1</option><option value="video-v2">V2</option></select>
+      <label>Порог видео <input id="st-video-threshold" type="number" min="0" max="100"></label>
+      <button class="btn" id="save-ranker">Сохранить</button>
+    </div>
+    <div class="card">
+      <h2>Редакционный режим</h2>
+      <label>Отбор <select id="ed-mode"><option value="off">Выключен</option><option value="shadow">Теневой</option>
+      <option value="news-v1">V1</option><option value="news-v2">V2</option></select></label>
+      <label>Порог V1 <input id="ed-v1" type="number" min="0" max="100"></label>
+      <label>Порог V2 <input id="ed-v2" type="number" min="0" max="100"></label>
+      <label>Первый внешний источник <select id="ed-video-first">
+        <option value="tiktok">TikTok</option><option value="youtube">YouTube</option>
+      </select></label>
+      <label><input id="ed-pause-assoc" type="checkbox"> Пауза ассоциаций</label>
+      <label><input id="ed-pause-ranking" type="checkbox"> Пауза отбора</label>
+      <button class="btn" id="ed-save">Сохранить</button>
+    </div>
+    <div class="card">
+      <h2>Редакционные профили</h2>
+      <label>Версия <select id="ed-profiles"></select></label>
+      <button class="btn sec" id="ed-load">Читать</button>
+      <button class="btn" id="ed-activate">Активировать</button>
+      <label>Новая версия <input id="ed-version" maxlength="60"></label>
+      <label>Текст профиля <textarea id="ed-body" rows="6"></textarea></label>
+      <button class="btn" id="ed-add">Создать версию</button>
+    </div>
+    <div class="card">
+      <h2>Обработка и расходы</h2>
+      <label>Номер новости <input id="ed-news" type="number" min="1"></label>
+      <button class="btn sec" id="ed-inspect">Ассоциации и видео</button>
+      <button class="btn sec" id="ed-restore">Вернуть отсеянную новость</button>
+      <pre id="ed-detail" style="white-space:pre-wrap"></pre>
+      <details><summary>Статистика, решения и параметры</summary><pre id="ed-overview" style="white-space:pre-wrap"></pre></details>
     </div>
   </section>
 
@@ -228,9 +264,15 @@ async function api(path, opts) {
   return r.json();
 }
 const post = (path, body) => api(path, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {})
+  method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NewsBot-Action': '1' }, body: JSON.stringify(body || {})
 });
-const esc = s => (s == null ? '' : String(s)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = s => (s == null ? '' : String(s)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+function webUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['https:', 'http:'].includes(url.protocol) ? esc(url.href) : '#';
+  } catch { return '#'; }
+}
 
 function toast(t) {
   const el = document.createElement('div');
@@ -292,10 +334,10 @@ async function refreshOverview() {
 function draftCard(d, isFeed) {
   const media = d.hasVideo
     ? `<video controls preload="metadata" src="/api/drafts/${d.id}/video"></video>`
-    : (d.imageUrl ? `<img class="thumb" src="${esc(d.imageUrl)}" loading="lazy">` : '');
+    : (d.imageUrl ? `<img class="thumb" src="${webUrl(d.imageUrl)}" loading="lazy">` : '');
   const actions = isFeed
     ? `<div class="actions">
-         ${d.channelUrl ? `<a class="btn sec" href="${esc(d.channelUrl)}" target="_blank">Открыть в TG</a>` : ''}
+         ${d.channelUrl ? `<a class="btn sec" href="${webUrl(d.channelUrl)}" target="_blank">Открыть в TG</a>` : ''}
          <button class="btn bad" onclick="delPost(${d.id})">🗑 Удалить из канала</button>
        </div>`
     : '';
@@ -319,7 +361,7 @@ async function renderQueue() {
   el.innerHTML = '<div class="empty">Загрузка…</div>';
   const items = await api('/api/drafts');
   el.innerHTML = items.length
-    ? '<div class="banner warn">Застрявшие/ожидающие черновики — публикуются в канале кнопкой «Опубликовать» в личке бота или переключитесь на режим auto</div>'
+    ? '<div class="banner warn">Застрявшие/ожидающие черновики — публикуются в канале кнопкой «Опубликовать» в личке бота</div>'
       + items.map(d => draftCard(d, false)).join('')
     : '<div class="empty">Очередь пуста ✨</div>';
 }
@@ -330,8 +372,8 @@ async function renderNews() {
   const items = await api('/api/news');
   el.innerHTML = items.length
     ? items.map(n => `<div class="card">
-        <div class="meta">${n.source} · ${n.publishedAt ? new Date(n.publishedAt).toLocaleString('ru-RU') : ''}</div>
-        <a href="${esc(n.url)}" target="_blank">${esc(n.title)}</a>
+        <div class="meta">${esc(n.source)} · ${n.publishedAt ? new Date(n.publishedAt).toLocaleString('ru-RU') : ''}</div>
+        <a href="${webUrl(n.url)}" target="_blank">${esc(n.title)}</a>
       </div>`).join('')
     : '<div class="empty">Свежих новостей нет</div>';
 }
@@ -343,11 +385,16 @@ async function renderSources() {
   el.innerHTML = items.map(s => `<div class="card">
       <div class="line">
         <div><b>${esc(s.name)}</b><br>
-          <span class="meta">${s.type} · ${s.url} · вес ${s.weight}${s.lang === 'en' ? ' · EN→RU' : ''}</span></div>
-        <div class="switch ${s.disabled ? '' : 'on'}" onclick="toggleSource('${esc(s.name)}', ${!s.disabled})"></div>
+          <span class="meta">${esc(s.type)} · ${esc(s.url)} · вес ${esc(s.weight)}${s.lang === 'en' ? ' · EN→RU' : ''}</span></div>
+        <div class="switch ${s.disabled ? '' : 'on'}" data-source="${esc(s.name)}" data-disable="${!s.disabled}"></div>
       </div>
     </div>`).join('');
 }
+
+$('tab-sources').addEventListener('click', event => {
+  const button = event.target.closest('[data-source]');
+  if (button) toggleSource(button.dataset.source, button.dataset.disable === 'true');
+});
 
 async function toggleSource(name, disable) {
   await post('/api/sources/toggle', { name, disabled: disable });
@@ -356,11 +403,83 @@ async function toggleSource(name, disable) {
 }
 
 // ── Настройки ──────────────────────────────────────
+let settingsLoad = 0;
 async function renderSettings() {
+  const generation = ++settingsLoad;
+  const controls = document.querySelectorAll('#tab-settings input, #tab-settings select, #tab-settings button');
+  controls.forEach(el => el.disabled = true);
+  try {
   const o = ov || await api('/api/overview');
   $('st-mode').value = o.publishMode;
+  const ranker = await api('/api/rankers');
+  $('st-ranker').value = ranker.videoPolicy;
+  $('st-video-threshold').value = ranker.videoThreshold;
   $('st-video').classList.toggle('on', o.videoEnabled);
+  await editorialOverview();
+  } finally {
+    if (generation === settingsLoad) controls.forEach(el => el.disabled = false);
+  }
 }
+$('save-ranker').onclick = async () => {
+  await post('/api/rankers', {videoPolicy: $('st-ranker').value, videoThreshold: $('st-video-threshold').valueAsNumber});
+  toast('Политика сохранена');
+};
+let currentEditorialProfile = null;
+async function editorialOverview() {
+  const overview = await api('/api/editorial/overview');
+  const st = overview.settings;
+  $('ed-mode').value = st.newsMode;
+  $('ed-v1').value = st.v1Threshold;
+  $('ed-v2').value = st.v2Threshold;
+  $('ed-video-first').value = st.videoFirst || 'youtube';
+  $('ed-pause-assoc').checked = st.pauseAssociations;
+  $('ed-pause-ranking').checked = st.pauseRanking;
+  $('ed-overview').textContent = JSON.stringify(overview, null, 2);
+  currentEditorialProfile = overview.profiles.find(p => p.active)?.version ?? null;
+  $('ed-profiles').replaceChildren(...overview.profiles.map(p => {
+    const option = document.createElement('option');
+    option.value = p.version;
+    option.textContent = p.version + (p.active ? ' · активный' : '');
+    option.selected = !!p.active;
+    return option;
+  }));
+}
+function editorialAction(id, callback) {
+  $(id).onclick = async () => {
+    try { await callback(); } catch (err) { toast(err.message); }
+  };
+}
+editorialAction('ed-save', async () => {
+  await post('/api/editorial/settings', {newsMode:$('ed-mode').value,
+    v1Threshold:$('ed-v1').valueAsNumber, v2Threshold:$('ed-v2').valueAsNumber,
+    videoFirst:$('ed-video-first').value,
+    pauseAssociations:$('ed-pause-assoc').checked,pauseRanking:$('ed-pause-ranking').checked});
+  await editorialOverview();
+});
+editorialAction('ed-load', async () => {
+  const profile = await api('/api/editorial/profile/' + encodeURIComponent($('ed-profiles').value));
+  $('ed-body').value = profile.body;
+});
+editorialAction('ed-add', async () => {
+  await post('/api/editorial/profile',{version:$('ed-version').value,body:$('ed-body').value});
+  await editorialOverview();
+});
+editorialAction('ed-activate', async () => {
+  await post('/api/editorial/activate',{version:$('ed-profiles').value,expected:currentEditorialProfile});
+  await editorialOverview();
+});
+editorialAction('ed-restore', async () => {
+  const id = $('ed-news').valueAsNumber;
+  if (!Number.isSafeInteger(id) || id<1) return;
+  await post('/api/editorial/news/'+id+'/restore',{});
+  toast('Новость возвращена на подготовку');
+  await editorialOverview();
+});
+editorialAction('ed-inspect', async () => {
+  const id = $('ed-news').valueAsNumber;
+  if (!Number.isSafeInteger(id) || id<1) return;
+  $('ed-detail').textContent = JSON.stringify(await api('/api/editorial/news/'+id),null,2);
+});
 async function saveMode() {
   await post('/api/settings', { publishMode: $('st-mode').value });
   toast('Режим: ' + $('st-mode').value);

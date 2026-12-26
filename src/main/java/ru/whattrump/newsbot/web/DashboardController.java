@@ -22,8 +22,6 @@ import ru.whattrump.newsbot.store.DraftRepository;
 import ru.whattrump.newsbot.store.News;
 import ru.whattrump.newsbot.store.NewsRepository;
 
-import java.io.File;
-import java.nio.file.Files;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -54,6 +52,8 @@ public class DashboardController {
     private final BotService bot;
     private final DraftRepository draftRepo;
     private final NewsRepository newsRepo;
+    private final ru.whattrump.newsbot.video.VideoSuggestions suggestions;
+    private final ru.whattrump.newsbot.store.PublicationLedger ledger;
     private final boolean publishEnabled;   // статический предохранитель app.publish-enabled
 
     /** Долгие задачи (цикл/дайджест) — в фоне, панель не подвисает */
@@ -67,6 +67,8 @@ public class DashboardController {
     public DashboardController(AppProperties props, RuntimeSettings runtime, CycleService cycle,
                                DigestService digest, Publisher publisher, BotService bot,
                                DraftRepository draftRepo, NewsRepository newsRepo,
+                               ru.whattrump.newsbot.video.VideoSuggestions suggestions,
+                               ru.whattrump.newsbot.store.PublicationLedger ledger,
                                @Value("${app.publish-enabled:false}") boolean publishEnabled) {
         this.props = props;
         this.runtime = runtime;
@@ -75,6 +77,8 @@ public class DashboardController {
         this.publisher = publisher;
         this.bot = bot;
         this.draftRepo = draftRepo;
+        this.suggestions = suggestions;
+        this.ledger=ledger;
         this.newsRepo = newsRepo;
         this.publishEnabled = publishEnabled;
     }
@@ -159,23 +163,11 @@ public class DashboardController {
     /** Локальное видео черновика для <video> в панели */
     @GetMapping("/api/drafts/{id}/video")
     public ResponseEntity<byte[]> draftVideo(@PathVariable Long id) {
-        Draft d = draftRepo.findById(id).orElse(null);
-        if (d == null || d.getVideoPath() == null) {
-            return ResponseEntity.notFound().build();
-        }
-        File f = new File(d.getVideoPath());
-        if (!f.isFile()) {
-            return ResponseEntity.notFound().build();
-        }
-        try {
-            byte[] bytes = Files.readAllBytes(f.toPath());
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_TYPE, "video/mp4")
-                    .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(bytes.length))
-                    .body(bytes);
-        } catch (Exception e) {
-            return ResponseEntity.internalServerError().build();
-        }
+        Draft draft = draftRepo.findById(id).orElse(null);
+        if (draft==null || !ledger.hasApprovedVideo(id)) return ResponseEntity.notFound().build();
+        var media=ledger.media(draft);
+        if (media==null || !"video".equals(media.kind())) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok().header(HttpHeaders.CONTENT_TYPE,"video/mp4").body(media.payload());
     }
 
     /** Удалить наш пост из канала (всплыл плохим). Черновик сохраняется в истории */
@@ -241,6 +233,33 @@ public class DashboardController {
                 "videoEnabled", runtime.videoEnabled());
     }
 
+    @GetMapping("/api/drafts/{id}/suggestions")
+    public List<ru.whattrump.newsbot.video.VideoSuggestions.Suggestion> suggestions(@PathVariable Long id) {
+        return suggestions.find(id);
+    }
+
+    @GetMapping("/api/rankers")
+    public Map<String,Object> ranking() {
+        String video = "video-v2".equals(runtime.get("ranker.video.policy")) ? "video-v2" : "video-v1";
+        return Map.of("videoPolicy",video,"videoThreshold",
+                ru.whattrump.newsbot.ranking.NewsAssessment.threshold(runtime,"ranker.video.threshold",70),
+                "newsPolicies",List.of("news-v1","news-v2"));
+    }
+
+    @PostMapping("/api/rankers")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<Map<String,Object>> ranking(@RequestBody Map<String,Object> request) {
+        Object policy = request.get("videoPolicy");
+        if (!"video-v1".equals(policy) && !"video-v2".equals(policy))
+            return ResponseEntity.badRequest().body(Map.of("error","invalid_video_policy"));
+        Object threshold=request.get("videoThreshold");
+        if (!(threshold instanceof Integer number) || number<0 || number>100)
+            return ResponseEntity.badRequest().body(Map.of("error","invalid_video_threshold"));
+        runtime.put("ranker.video.threshold",threshold.toString());
+        runtime.put("ranker.video.policy",policy.toString());
+        return ResponseEntity.ok(ranking());
+    }
+
     @GetMapping("/api/passport")
     public Map<String, Object> passport() {
         return Map.of("content", runtime.passport() == null ? "" : runtime.passport());
@@ -284,7 +303,7 @@ public class DashboardController {
         m.put("newsId", d.getNewsId());
         m.put("text", d.getText());
         m.put("imageUrl", d.getImageUrl());
-        m.put("hasVideo", d.getVideoPath() != null);
+        m.put("hasVideo", ledger.hasApprovedVideo(d.getId()));
         m.put("status", d.getStatus());
         m.put("channelMessageId", d.getChannelMessageId());
         m.put("channelUrl", d.getChannelMessageId() == null ? null

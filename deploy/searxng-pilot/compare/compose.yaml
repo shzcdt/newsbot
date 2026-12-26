@@ -1,0 +1,10 @@
+services:
+  searxng:
+    image: ${SEARXNG_IMAGE:?Укажите проверенный образ SearXNG}
+    ports:
+      - "127.0.0.1:18886:8080"
+    env_file: ./.searxng.env
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+    mem_limit: 512m
+    restart: unless-stopped

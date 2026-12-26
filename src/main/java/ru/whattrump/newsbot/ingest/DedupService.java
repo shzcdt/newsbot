@@ -43,6 +43,9 @@ public class DedupService {
         this.embeddings = embeddings;
     }
 
+    @org.springframework.beans.factory.annotation.Value("${app.v2.text-dedup:false}")
+    private boolean textDedup;
+
     public List<Candidate> filter(List<News> candidates) {
         if (candidates.isEmpty()) {
             return List.of();
@@ -52,6 +55,7 @@ public class DedupService {
         List<News> recent = newsRepo.findByStatusInAndPublishedAtAfterOrderByPublishedAtDesc(
                 List.of("new", "sent", "published"), after);
 
+        if (textDedup) return textCandidates(candidates, own);
         List<Candidate> ok = new ArrayList<>();
         for (News n : candidates) {
             float[] v = EmbedUtil.toFloats(n.getEmbedding());
@@ -71,7 +75,8 @@ public class DedupService {
                 }
             }
             for (News m : recent) {
-                if (m.getId().equals(n.getId())) {
+                if (m.getId().equals(n.getId()) ||
+                        ("new".equals(m.getStatus()) && m.getId() > n.getId())) {
                     continue;
                 }
                 double d = EmbedUtil.cosine(v, EmbedUtil.toFloats(m.getEmbedding()));
@@ -93,6 +98,37 @@ public class DedupService {
         }
         return ok;
     }
+
+    static List<Candidate> textCandidates(List<News> candidates, List<OwnPost> own) {
+        var seen = new java.util.HashSet<String>();
+        var recent = own.stream().filter(p -> p.getTitle()!=null)
+                .map(p -> new Title(p.getTitle(), tokens(p.getTitle()))).toList();
+        List<Candidate> result = new ArrayList<>();
+        for (News news : candidates.stream().sorted(Comparator.comparing(News::getId)).toList()) {
+            if (news.getHash()!=null && !news.getHash().isBlank() && !seen.add(news.getHash())) continue;
+            var terms = tokens(news.getTitle());
+            var similar = recent.stream().filter(t -> !terms.isEmpty() && !t.words().isEmpty())
+                    .map(t -> new Match(overlap(terms,t.words()),t.title()))
+                    .filter(m -> m.d()>=0.5).sorted(Comparator.comparingDouble(Match::d).reversed())
+                    .map(Match::title).distinct().limit(5).toList();
+            result.add(new Candidate(news, similar));
+        }
+        return result;
+    }
+
+    private static java.util.Set<String> tokens(String text) {
+        if (text==null) return java.util.Set.of();
+        return java.util.Arrays.stream(text.toLowerCase(java.util.Locale.ROOT).replace('ё','е')
+                .split("[^\\p{L}\\p{N}]+")).filter(t -> !t.isBlank())
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    private static double overlap(java.util.Set<String> a, java.util.Set<String> b) {
+        long common = a.stream().filter(b::contains).count();
+        return (double) common/(a.size()+b.size()-common);
+    }
+
+    private record Title(String title, java.util.Set<String> words) {}
 
     private record Match(double d, String title) {}
 }

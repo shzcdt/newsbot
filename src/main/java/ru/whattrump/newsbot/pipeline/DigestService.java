@@ -2,10 +2,8 @@ package ru.whattrump.newsbot.pipeline;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import ru.whattrump.newsbot.bot.BotService;
-import ru.whattrump.newsbot.bot.Publisher;
 import ru.whattrump.newsbot.config.AppProperties;
 import ru.whattrump.newsbot.llm.DeepSeekClient;
 import ru.whattrump.newsbot.ops.AlertService;
@@ -28,7 +26,7 @@ import java.util.List;
  * Дайджест «Главное за неделю» (воскресенье 18:00): новости за 7 дней, минус уже
  * опубликованные нами, → пре-ранкинг (вес × свежесть, короткий лист для промпта)
  * → один пост от LLM по паспорту канала → черновик редактору (admin/manual)
- * или сразу в канал (auto). Видео к дайджесту не подбирается — это длинный текст.
+ * с подтверждением. Видео к дайджесту не подбирается — это длинный текст.
  */
 @Service
 public class DigestService {
@@ -45,24 +43,23 @@ public class DigestService {
     private final DraftRepository draftRepo;
     private final DeepSeekClient llm;
     private final BotService bot;
-    private final Publisher publisher;
     private final AlertService alerts;
     private final RuntimeSettings runtime;
 
     public DigestService(AppProperties props, NewsRepository newsRepo, DraftRepository draftRepo,
-                         DeepSeekClient llm, BotService bot, @Lazy Publisher publisher,
+                         DeepSeekClient llm, BotService bot,
                          AlertService alerts, RuntimeSettings runtime) {
         this.props = props;
         this.newsRepo = newsRepo;
         this.draftRepo = draftRepo;
         this.llm = llm;
         this.bot = bot;
-        this.publisher = publisher;
         this.alerts = alerts;
         this.runtime = runtime;
     }
 
     public void runDigest() {
+        if (runtime.pilot()) return;
         try {
             LocalDateTime to = LocalDateTime.now(ZoneOffset.UTC);
             LocalDateTime from = to.minusDays(7);
@@ -103,11 +100,7 @@ public class DigestService {
             d.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
             draftRepo.save(d);
 
-            if ("auto".equalsIgnoreCase(runtime.publishMode())) {
-                publisher.publish(d);
-            } else {
-                bot.sendDraft(d, null);
-            }
+            bot.sendDraft(d, null);
             log.info("Дайджест собран из {} новостей (shortlist {}), черновик #{}",
                     week.size(), shortlist.size(), d.getId());
         } catch (Exception e) {

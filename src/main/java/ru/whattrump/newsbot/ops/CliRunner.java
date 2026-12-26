@@ -45,10 +45,11 @@ public class CliRunner implements ApplicationRunner {
     private final SeenHashRepository seenRepo;
     private final EmbeddingClient embeddings;
     private final TopicFilter topicFilter;
+    private final RuntimeSettings runtime;
 
     public CliRunner(JdbcTemplate jdbc, IngestService ingest, CycleService cycle,
                      TelegramSourceReader tg, AppProperties props, OwnPostRepository ownRepo,
-                     SeenHashRepository seenRepo, EmbeddingClient embeddings, TopicFilter topicFilter) {
+                     SeenHashRepository seenRepo, EmbeddingClient embeddings, TopicFilter topicFilter, RuntimeSettings runtime) {
         this.jdbc = jdbc;
         this.ingest = ingest;
         this.cycle = cycle;
@@ -58,6 +59,7 @@ public class CliRunner implements ApplicationRunner {
         this.seenRepo = seenRepo;
         this.embeddings = embeddings;
         this.topicFilter = topicFilter;
+        this.runtime=runtime;
     }
 
     @Override
@@ -67,6 +69,25 @@ public class CliRunner implements ApplicationRunner {
         } catch (Exception e) {
             log.warn("WAL не включился: {}", e.getMessage());
         }
+
+        if (args.containsOption("init-pilot-db")) {
+            System.exit(0);
+        }
+        if (args.containsOption("pilot-news-ids")) {
+            var values=args.getOptionValues("pilot-news-ids");
+            if (values==null || values.size()!=1) throw new IllegalArgumentException("Нужен один манифест из 1–10 ID");
+            var ids=java.util.Arrays.stream(values.getFirst().split(",",-1)).map(Long::valueOf).toList();
+            int processed=cycle.runPilot(ids);
+            log.info("Пилот: передано в обработку {}",processed);
+            System.exit(0);
+        }
+        if (args.containsOption("pilot-video-preview")) {
+            var values=args.getOptionValues("pilot-video-preview");
+            if (values==null || values.size()!=1) throw new IllegalArgumentException("Нужен один ID");
+            log.info("Видеопилот: доставлено={}",cycle.sendPilotVideoPreview(Long.parseLong(values.getFirst())));
+            return;
+        }
+        if (runtime.pilot()) return;
 
         if (args.containsOption("bootstrap-own")) {
             bootstrapOwn();

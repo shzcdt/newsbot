@@ -30,15 +30,17 @@ public class WindowScheduler {
     private final IngestService ingest;
     private final BotService bot;
     private final DraftRepository drafts;
+    private final RuntimeSettings runtime;
 
     public WindowScheduler(AppProperties props, CycleService cycle, DigestService digest,
-                           IngestService ingest, BotService bot, DraftRepository drafts) {
+                           IngestService ingest, BotService bot, DraftRepository drafts, RuntimeSettings runtime) {
         this.props = props;
         this.cycle = cycle;
         this.digest = digest;
         this.ingest = ingest;
         this.bot = bot;
         this.drafts = drafts;
+        this.runtime=runtime;
     }
 
     @Scheduled(cron = "${app.cycle-cron}", zone = "${app.timezone}")
@@ -49,6 +51,7 @@ public class WindowScheduler {
     /** Часовой ингест: набивает news всю неделю — дайджест и дедуп видят полную картину */
     @Scheduled(cron = "${app.ingest-cron}", zone = "${app.timezone}")
     public void ingest() {
+        if (runtime.pilot()) return;
         try {
             ingest.ingest();
         } catch (Exception e) {
@@ -64,6 +67,7 @@ public class WindowScheduler {
     /** Вечерняя сводка: сколько опубликовали и отклонили за день */
     @Scheduled(cron = "0 0 21 * * MON-FRI", zone = "${app.timezone}")
     public void eveningSummary() {
+        if (runtime.pilot()) return;
         try {
             ZonedDateTime startLocal = LocalDate.now(ZoneId.of(props.timezone())).atStartOfDay(ZoneId.of(props.timezone()));
             var from = startLocal.toInstant().atOffset(ZoneOffset.UTC).toLocalDateTime();

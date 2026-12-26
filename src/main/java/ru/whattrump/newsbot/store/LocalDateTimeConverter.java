@@ -23,6 +23,7 @@ public class LocalDateTimeConverter implements AttributeConverter<LocalDateTime,
 
     @Override
     public LocalDateTime convertToEntityAttribute(String s) {
-        return s == null || s.isBlank() ? null : LocalDateTime.parse(s);
+        return s == null || s.isBlank() ? null : LocalDateTime.parse(s.length()>10 && s.charAt(10)==' '
+                ? s.substring(0,10)+'T'+s.substring(11) : s,F);
     }
 }
