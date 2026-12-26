@@ -1,0 +1,15 @@
+use_default_settings:
+  engines:
+    keep_only:
+      - google
+      - google videos
+      - bing
+      - duckduckgo
+      - brave
+search:
+  formats:
+    - html
+    - json
+server:
+  limiter: false
+  image_proxy: false

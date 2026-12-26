@@ -34,8 +34,8 @@ class MetadataHttp {
 
     JsonNode request(String url,String header,String credential,Object body) {
         try {
-            var builder=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(15))
-                    .header(header,credential);
+            var builder=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(15));
+            if (header!=null) builder.header(header,credential);
             if (body!=null) builder.header("Content-Type","application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
             var response=client.send(builder.build(),HttpResponse.BodyHandlers.ofInputStream());

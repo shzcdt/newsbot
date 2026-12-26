@@ -34,6 +34,7 @@ public class VideoSuggestions {
     @Value("${app.v2.tiktok-index-python:python3}") private String tikTokPython;
     @Value("${app.v2.tiktok-index-script:scripts/tiktok-index.py}") private String tikTokScript;
     @Value("${app.v2.tiktok-index-steadyfetch:false}") private boolean steadyfetch;
+    @Value("${app.pilot.searxng-url:}") private String searxngUrl = "";
     private TikTokIndexProvider index() { return new TikTokIndexProvider(tikTokPython,tikTokScript); }
     @Value("${app.v2.steadyfetch-daily-microusd:0}") private long steadyfetchDaily;
     @Value("${app.v2.steadyfetch-monthly-microusd:0}") private long steadyfetchMonthly;
@@ -41,13 +42,14 @@ public class VideoSuggestions {
     @Value("${app.v2.tiktok-editor-preview:false}") private boolean indexedPreview;
 
     public boolean autonomousTikTokActive() {
-        return tikTokIndex && steadyfetch && indexedDownload && indexedPreview && verified!=null && semantic!=null
-                && steadyfetchDaily>=150_000 && steadyfetchMonthly>=150_000
+        if (!tikTokIndex || !indexedDownload || !indexedPreview || verified==null || semantic==null) return false;
+        if (!searxngUrl.isBlank()) return !steadyfetch && settings.validPilot();
+        return steadyfetch && steadyfetchDaily>=150_000 && steadyfetchMonthly>=150_000
                 && (settings.pilot() ? settings.validPilot() : "admin".equals(settings.publishMode()));
     }
 
     private boolean indexActive() {
-        return steadyfetch ? autonomousTikTokActive() : tikTokIndex && settings.validPilot() && semantic!=null;
+        return steadyfetch || !searxngUrl.isBlank() ? autonomousTikTokActive() : tikTokIndex && settings.validPilot() && semantic!=null;
     }
     private BatchVideoRanker semantic;
     private ru.whattrump.newsbot.ops.BudgetLedger semanticBudget;
@@ -105,7 +107,7 @@ public class VideoSuggestions {
                     }
                 }
             });
-        } else if (!steadyfetch && !indexActive() && tikTok && limit>=50_000 && limit<=100000)
+        } else if (searxngUrl.isBlank() && !steadyfetch && !indexActive() && tikTok && limit>=50_000 && limit<=100000)
             external.add(new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,limit));
         if (allowYouTube) external.addFirst(new YouTubeDataProvider(http,System.getenv("YOUTUBE_API_KEY")));
         if ("tiktok".equals(settings.get("video.first"))) Collections.reverse(external);
@@ -262,28 +264,31 @@ public class VideoSuggestions {
             Map<String,String> provenance,List<VideoSelection.Pick> shown,Set<String> seen,TikTokIndexProvider indexed) {
         var rows=new ArrayList<VideoSelection.Metadata>();
         var batches=new LinkedHashMap<String,List<VideoProvider.Clip>>();
-        if (steadyfetch) {
+        boolean searxng = !searxngUrl.isBlank();
+        boolean autonomous = steadyfetch || searxng;
+        String rankSource = searxng ? "searxng/" : steadyfetch ? "steadyfetch/" : "tiktok-index/";
+        if (autonomous) {
             var phrases=queries.stream().filter(phrase->!phrase.isBlank() && phrase.length()<=100
                     && !phrase.contains("://")).distinct().limit(4).toList();
             if (phrases.isEmpty()) return false;
             try {
-                var search=new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,
-                        steadyfetchDaily,steadyfetchMonthly);
-                var results=search.searchBatch(phrases);
+                var results=searxng ? new SearxngTikTokSearch(searxngUrl).search(phrases.getFirst())
+                        : new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,
+                                steadyfetchDaily,steadyfetchMonthly).searchBatch(phrases);
                 var inspected=indexed.inspect(results);
                 org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
-                        .info("Steadyfetch #{}: запросов {}, ссылок {}, прошли проверку метаданных {}",
-                                news,phrases.size(),results.size(),inspected.size());
+                        .info("{} #{}: запросов {}, ссылок {}, прошли проверку метаданных {}",
+                                rankSource,news,searxng ? 1 : phrases.size(),results.size(),inspected.size());
                 batches.put(String.join(" / ",phrases),inspected);
             } catch (IllegalStateException unavailable) {
                 org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
-                        .warn("Поисковый вызов TikTok для новости #{} недоступен",news);
+                        .warn("Поиск TikTok через {} для новости #{} недоступен",rankSource,news);
                 return false;
             }
         }
-        var phrases=steadyfetch ? List.copyOf(batches.keySet()) : queries.stream().distinct().limit(6).toList();
+        var phrases=autonomous ? List.copyOf(batches.keySet()) : queries.stream().distinct().limit(6).toList();
         for (String phrase:phrases) {
-            for (var clip:steadyfetch ? batches.get(phrase) : indexed.search(phrase)) {
+            for (var clip:autonomous ? batches.get(phrase) : indexed.search(phrase)) {
                 if (rows.size()==12) break;
                 var row=new VideoSelection.Metadata(VideoProvider.Source.TIKTOK,clip);
                 if (seen.add(row.key())) {
@@ -294,8 +299,8 @@ public class VideoSuggestions {
             if (rows.size()==12) break;
         }
         try {
-            var indexedPolicy=steadyfetch ? new Policies.Policy(policy.id(),policy.weights(),50) : policy;
-            for (var pick:rank(news,queries,indexedPolicy,rows,steadyfetch ? "steadyfetch/" : "tiktok-index/")) {
+            var indexedPolicy=autonomous ? new Policies.Policy(policy.id(),policy.weights(),50) : policy;
+            for (var pick:rank(news,queries,indexedPolicy,rows,rankSource)) {
                 var file=materialize(pick,news,indexed);
                 if (file!=null && ready(file)) {
                     shown.add(file);
@@ -433,17 +438,17 @@ public class VideoSuggestions {
                             rankCaption(m.clip(),source),
                             m.clip().seconds(),m.clip().views())).toList(),policy,semanticBudget));
         }
-        if (source.equals("steadyfetch/")) {
+        if (autonomousRank(source)) {
             for (var row:rows) {
                 var rating=ratings.get(row.key());
                 if (rating==null) {
                     org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
-                            .info("Steadyfetch #{} ролик {}: нет подтверждённой оценки Flash",news,row.clip().id());
+                            .info("{} #{} ролик {}: нет подтверждённой оценки Flash",source,news,row.clip().id());
                 } else {
                     int score=policy.hundredths(rating.scores());
                     org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
-                            .info("Steadyfetch #{} ролик {}: балл {}/10000, уверенность {}, порог {}/100",
-                                    news,row.clip().id(),score,rating.confidence(),policy.threshold());
+                            .info("{} #{} ролик {}: балл {}/10000, уверенность {}, порог {}/100",
+                                    source,news,row.clip().id(),score,rating.confidence(),policy.threshold());
                 }
             }
         }
@@ -455,19 +460,23 @@ public class VideoSuggestions {
                 .sorted(Comparator.comparingInt(VideoSelection.Pick::score).reversed()).toList();
     }
 
+    private static boolean autonomousRank(String source) {
+        return source.equals("steadyfetch/") || source.equals("searxng/");
+    }
+
     static double confidenceFloor(String source) {
-        return source.equals("steadyfetch/") ? .5 : .6;
+        return autonomousRank(source) ? .5 : .6;
     }
 
     private static String rankCaption(VideoProvider.Clip clip,String source) {
         String caption=clip.caption();
-        if (source.equals("steadyfetch/")) {
+        if (autonomousRank(source)) {
             caption=caption.substring(caption.indexOf(' ')+1);
             int metadata=caption.indexOf(" | caption=");
             if (metadata>=0 && metadata>300)
                 caption=caption.substring(0,300)+caption.substring(metadata);
         }
-        int limit=source.equals("steadyfetch/") ? 650 : 450;
+        int limit=autonomousRank(source) ? 650 : 450;
         return caption.substring(0,Math.min(limit,caption.length()));
     }
 
