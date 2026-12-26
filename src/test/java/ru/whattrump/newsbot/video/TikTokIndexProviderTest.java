@@ -57,6 +57,17 @@ class TikTokIndexProviderTest {
                 "механик оценивает ремонт реакция","выбор машины скетч"),association.tikTokQueries("Новые цены"));
     }
 
+    @Test void lowLiteralParaphraseRiskKeepsConcreteTikTokSceneSearch() {
+        var scene=new AssociationV41.Idea("бытовая сцена","Покупатель вертит упаковку и ищет мелкий шрифт",
+                "hypothetical","ожидание не совпало",java.util.List.of("покупатель у полки с рыбой русский скетч"),
+                java.util.List.of("shopper reads label sketch"),30,70,80,
+                java.util.List.of("paraphrase"),"keep");
+        var association=new AssociationV41("Сельдь под лососем","ожидание","удивление","этикетка","магазин",
+                java.util.List.of(scene));
+        assertEquals(java.util.List.of("покупатель у полки с рыбой русский скетч"),
+                association.tikTokQueries("Сельдь под лососем"));
+    }
+
     @Test void invalidIdeaDoesNotDiscardOtherTikTokQueries() throws Exception {
         var unsafe=idea(90,"https://example.test/скетч");
         var valid=idea(80,"таксист услышал цену скетч");

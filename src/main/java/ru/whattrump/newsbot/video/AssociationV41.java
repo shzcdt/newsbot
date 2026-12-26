@@ -102,7 +102,8 @@ public record AssociationV41(String event,String conflict,String emotion,String 
     List<String> tikTokQueries(String headline) {
         var scenes=ideas.stream()
                 .filter(idea->"keep".equals(idea.verdict()) && idea.literal()<65 && tokens(idea.scene()).size()>=4)
-                .filter(idea->idea.risks().stream().allMatch("generic"::equals))
+                .filter(idea->idea.risks().stream().allMatch(risk->"generic".equals(risk)
+                        || "paraphrase".equals(risk) && idea.literal()<=35))
                 .sorted(Comparator.comparingInt(Idea::search).reversed())
                 .map(idea->idea.ru().stream().map(AssociationV41::normalize)
                         .filter(q->usable(q,headline) && tokens(q).size()<=7)
