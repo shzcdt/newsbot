@@ -23,7 +23,8 @@ class TikTokVideoProviderTest {
             if (body!=null) {
                 starts++;
                 keywords=((Map<?,?>)body).get("keywords");
-                assertTrue(url.contains("maxTotalChargeUsd=0.05"));
+                String chargeCap=url.substring(url.indexOf("maxTotalChargeUsd=")+"maxTotalChargeUsd=".length()).split("&",2)[0];
+                assertTrue(Double.parseDouble(chargeCap)>0 && Double.parseDouble(chargeCap)<=0.15);
                 assertEquals(false,((Map<?,?>)body).get("transcripts"));
                 assertEquals(10,((Map<?,?>)body).get("maxResults"));
                 return json.valueToTree(Map.of("data",Map.of("id","run1","status","RUNNING")));
@@ -89,7 +90,7 @@ class TikTokVideoProviderTest {
         assertThrows(IllegalStateException.class,()->first.searchBatch(List.of("первая фраза")));
         assertThrows(IllegalStateException.class,()->next.searchBatch(List.of("вторая фраза")));
         assertEquals(1,starts);
-        assertEquals(50_000,db.queryForObject("SELECT reserved FROM api_usage WHERE actual IS NULL",Long.class));
+        assertEquals(100_000,db.queryForObject("SELECT reserved FROM api_usage WHERE actual IS NULL",Long.class));
     }
 
     @Test void resumesTheSameRunAfterAnEarlyPollTimeoutWithoutStartingAnActorAgain() {

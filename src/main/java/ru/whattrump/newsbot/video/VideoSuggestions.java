@@ -42,7 +42,7 @@ public class VideoSuggestions {
 
     public boolean autonomousTikTokActive() {
         return tikTokIndex && steadyfetch && indexedDownload && indexedPreview && verified!=null && semantic!=null
-                && steadyfetchDaily>=50_000 && steadyfetchMonthly>=50_000
+                && steadyfetchDaily>=150_000 && steadyfetchMonthly>=150_000
                 && (settings.pilot() ? settings.validPilot() : "admin".equals(settings.publishMode()));
     }
 

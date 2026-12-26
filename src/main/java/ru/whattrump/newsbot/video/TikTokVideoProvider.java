@@ -10,13 +10,14 @@ import java.util.*;
 public final class TikTokVideoProvider implements VideoProvider {
     private static final String API="https://api.apify.com/v2/";
     private static final String PROVIDER="apify-steadyfetch";
-    private static final long RUN_CAP=50_000;
+    private static final long RUN_CAP=150_000;
     private final JdbcTemplate db;
     private final MetadataHttp http;
     private final BudgetLedger ledger;
     private final String token;
     private final long news;
     private final long limit;
+    private final long runCap;
 
     TikTokVideoProvider(JdbcTemplate db,MetadataHttp http,String token,long news,long limit) {
         this.db=db;
@@ -24,6 +25,7 @@ public final class TikTokVideoProvider implements VideoProvider {
         this.token=token;
         this.news=news;
         this.limit=limit;
+        this.runCap=Math.min(RUN_CAP,limit);
         this.ledger=new BudgetLedger(db,Clock.systemUTC(),PROVIDER,limit,limit);
     }
 
@@ -34,6 +36,7 @@ public final class TikTokVideoProvider implements VideoProvider {
         this.token=token;
         this.news=news;
         this.limit=0;
+        this.runCap=Math.min(RUN_CAP,Math.min(daily,monthly));
         this.ledger=new BudgetLedger(db,Clock.systemUTC(),PROVIDER,daily,monthly);
     }
 
@@ -72,7 +75,7 @@ public final class TikTokVideoProvider implements VideoProvider {
             boolean hasOperation=db.queryForObject("""
                     SELECT EXISTS(SELECT 1 FROM api_usage WHERE provider=? AND operation=?)
                     """,Boolean.class,PROVIDER,operation);
-            if (!hasOperation && !ledger.reserve(operation,RUN_CAP))
+            if (!hasOperation && !ledger.reserve(operation,runCap))
                 throw new IllegalStateException("Нет резерва");
             if (existingId!=null && !hasOperation)
                 throw new IllegalStateException("Запуск без записи расхода");
@@ -100,7 +103,8 @@ public final class TikTokVideoProvider implements VideoProvider {
                 id=existingId;
                 run=call("actor-runs/"+id+"?waitForFinish=8",null).path("data");
             } else {
-                run=call("acts/steadyfetch~tiktok-keyword-search/runs?maxTotalChargeUsd=0.05&timeout=45&waitForFinish=8",
+                String chargeCap=java.math.BigDecimal.valueOf(runCap,6).stripTrailingZeros().toPlainString();
+                run=call("acts/steadyfetch~tiktok-keyword-search/runs?maxTotalChargeUsd="+chargeCap+"&timeout=45&waitForFinish=8",
                         Map.of("keywords",phrases,"maxResults",10,"maxEmptyPages",1,"transcripts",false)).path("data");
                 id=identifier(run,"id");
                 db.update("INSERT INTO settings(name,value,updated_at) VALUES(?,?,?)",
@@ -115,7 +119,7 @@ public final class TikTokVideoProvider implements VideoProvider {
                     .setScale(0,java.math.RoundingMode.CEILING).longValueExact();
             if (cost<0) throw new IllegalStateException();
             ledger.settle(operation,cost);
-            if (cost>RUN_CAP) throw new IllegalStateException();
+            if (cost>runCap) throw new IllegalStateException();
             var items=call("datasets/"+identifier(run,"defaultDatasetId")+"/items?clean=true&limit=10",null);
             if (!items.isArray()) throw new IllegalStateException();
             var clips=new ArrayList<Clip>();
