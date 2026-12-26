@@ -58,6 +58,33 @@ class VideoDeliveryFlowTest {
                 "SELECT proof FROM media_assets WHERE provider='tiktok' AND external_id='123456'",String.class));
     }
 
+    @Test void editorCardArrivesWhenTheSearchProviderFails() throws Exception {
+        var unavailable=new VideoProvider() {
+            public Source source() { return Source.TIKTOK; }
+            public List<Clip> search(String phrase) { throw new IllegalStateException("fixture timeout"); }
+        };
+        var sent=runFlow("search-failed",List.of(unavailable),
+                (url,path)->fail("No video download after search failure"),id->null);
+        assertEquals(1,sent.size());
+        var card=assertInstanceOf(com.pengrad.telegrambot.request.SendMessage.class,sent.getFirst());
+        assertTrue(card.getParameters().containsKey("reply_markup"));
+        assertEquals("sent",db.queryForObject("""
+                SELECT d.status FROM drafts d JOIN news n ON n.id=d.news_id WHERE n.hash='search-failed'
+                """,String.class));
+    }
+
+    @Test void editorDoesNotReceiveTheSameVideoFileOnTheNextNewsItem() throws Exception {
+        byte[] fixture=mp4Fixture(4);
+        var first=provider(VideoProvider.Source.TIKTOK,List.of(
+                tiktok("123460","https://v16-webapp.tiktok.com/first.mp4",true)));
+        var next=provider(VideoProvider.Source.TIKTOK,List.of(
+                tiktok("123461","https://v16-webapp.tiktok.com/second.mp4",true)));
+        assertVideoSent(runFlow("first-video",List.of(first),(url,path)->Files.write(path,fixture),id->null),fixture);
+        var sent=runFlow("same-video",List.of(next),(url,path)->Files.write(path,fixture),id->null);
+        assertEquals(1,sent.size());
+        assertInstanceOf(com.pengrad.telegrambot.request.SendMessage.class,sent.getFirst());
+    }
+
     @Test void emptyTikTokUrlFallsThroughToYouTubeFileAndSendsEditorVideo() throws Exception {
         byte[] fixture=mp4Fixture(2);
         db.update("""
