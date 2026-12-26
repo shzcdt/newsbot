@@ -62,4 +62,26 @@ class SearxngTikTokSearchTest {
         assertTrue(java.net.URLDecoder.decode(requests.getFirst(), java.nio.charset.StandardCharsets.UTF_8)
                 .contains("очередь скетч"));
     }
+    @Test void productionBingRequiresEditorModeAndAnExplicitIndexFlag() {
+        var settings = org.mockito.Mockito.mock(ru.whattrump.newsbot.ops.RuntimeSettings.class);
+        var suggestions = new VideoSuggestions(null,settings,null,false);
+        org.mockito.Mockito.when(settings.publishMode()).thenReturn("admin");
+        set(suggestions,"verified",org.mockito.Mockito.mock(VerifiedVideo.class));
+        set(suggestions,"semantic",org.mockito.Mockito.mock(BatchVideoRanker.class));
+        set(suggestions,"indexedDownload",true);
+        set(suggestions,"indexedPreview",true);
+        set(suggestions,"searxngUrl","http://searxng:8080");
+        assertFalse(suggestions.bingVideoSearchActive());
+        set(suggestions,"tikTokIndex",true);
+        assertTrue(suggestions.bingVideoSearchActive());
+        org.mockito.Mockito.when(settings.publishMode()).thenReturn("manual");
+        assertFalse(suggestions.bingVideoSearchActive());
+        org.mockito.Mockito.when(settings.publishMode()).thenReturn("admin");
+        set(suggestions,"steadyfetch",true);
+        assertFalse(suggestions.bingVideoSearchActive());
+    }
+
+    private static void set(VideoSuggestions suggestions,String field,Object value) {
+        org.springframework.test.util.ReflectionTestUtils.setField(suggestions,field,value);
+    }
 }

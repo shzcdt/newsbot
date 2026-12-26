@@ -28,6 +28,7 @@ server:
 
 app:
   v2:
+    searxng-url: ""
     tiktok-index-enabled: false
     tiktok-index-steadyfetch: false
     steadyfetch-daily-microusd: 0

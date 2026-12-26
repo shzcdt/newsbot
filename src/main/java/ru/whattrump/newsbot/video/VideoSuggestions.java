@@ -34,8 +34,13 @@ public class VideoSuggestions {
     @Value("${app.v2.tiktok-index-python:python3}") private String tikTokPython;
     @Value("${app.v2.tiktok-index-script:scripts/tiktok-index.py}") private String tikTokScript;
     @Value("${app.v2.tiktok-index-steadyfetch:false}") private boolean steadyfetch;
-    @Value("${app.pilot.searxng-url:}") private String searxngUrl = "";
-    @Value("${app.pilot.searxng-engine:duckduckgo}") private String searxngEngine = "duckduckgo";
+    @Value("${app.v2.searxng-url:}") private String searxngUrl = "";
+    @Value("${app.pilot.searxng-url:}") private String pilotSearxngUrl = "";
+    @Value("${app.pilot.searxng-engine:duckduckgo}") private String pilotSearxngEngine = "duckduckgo";
+
+    private String searxngUrl() { return settings.pilot() ? pilotSearxngUrl : searxngUrl; }
+    private String searxngEngine() { return settings.pilot() ? pilotSearxngEngine : "bing videos"; }
+    private boolean searxngConfigured() { return !searxngUrl().isBlank(); }
     private TikTokIndexProvider index() { return new TikTokIndexProvider(tikTokPython,tikTokScript); }
     @Value("${app.v2.steadyfetch-daily-microusd:0}") private long steadyfetchDaily;
     @Value("${app.v2.steadyfetch-monthly-microusd:0}") private long steadyfetchMonthly;
@@ -44,17 +49,19 @@ public class VideoSuggestions {
 
     public boolean autonomousTikTokActive() {
         if (!tikTokIndex || !indexedDownload || !indexedPreview || verified==null || semantic==null) return false;
-        if (!searxngUrl.isBlank()) return !steadyfetch && settings.validPilot();
+        if (searxngConfigured()) {
+            return !steadyfetch && (settings.pilot() ? settings.validPilot() : "admin".equals(settings.publishMode()));
+        }
         return steadyfetch && steadyfetchDaily>=150_000 && steadyfetchMonthly>=150_000
                 && (settings.pilot() ? settings.validPilot() : "admin".equals(settings.publishMode()));
     }
 
     public boolean bingVideoSearchActive() {
-        return !searxngUrl.isBlank() && "bing videos".equals(searxngEngine) && autonomousTikTokActive();
+        return searxngConfigured() && "bing videos".equals(searxngEngine()) && autonomousTikTokActive();
     }
 
     private boolean indexActive() {
-        return steadyfetch || !searxngUrl.isBlank() ? autonomousTikTokActive() : tikTokIndex && settings.validPilot() && semantic!=null;
+        return steadyfetch || searxngConfigured() ? autonomousTikTokActive() : tikTokIndex && settings.validPilot() && semantic!=null;
     }
     private BatchVideoRanker semantic;
     private ru.whattrump.newsbot.ops.BudgetLedger semanticBudget;
@@ -94,7 +101,7 @@ public class VideoSuggestions {
         var providers=new ArrayList<VideoProvider>();
         providers.add(new MediaLibrary(db,clock));
         var external=new ArrayList<VideoProvider>();
-        if (replay!=null && !replay.isBlank()) {
+        if (!searxngConfigured() && replay!=null && !replay.isBlank()) {
             if (!settings.validPilot()) throw new IllegalStateException("Запись поиска разрешена только в пилоте");
             external.add(new VideoProvider() {
                 public Source source() { return Source.TIKTOK; }
@@ -112,9 +119,9 @@ public class VideoSuggestions {
                     }
                 }
             });
-        } else if (searxngUrl.isBlank() && !steadyfetch && !indexActive() && tikTok && limit>=50_000 && limit<=100000)
+        } else if (!searxngConfigured() && !steadyfetch && !indexActive() && tikTok && limit>=50_000 && limit<=100000)
             external.add(new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,limit));
-        if (allowYouTube) external.addFirst(new YouTubeDataProvider(http,System.getenv("YOUTUBE_API_KEY")));
+        if (!searxngConfigured() && allowYouTube) external.addFirst(new YouTubeDataProvider(http,System.getenv("YOUTUBE_API_KEY")));
         if ("tiktok".equals(settings.get("video.first"))) Collections.reverse(external);
         if (replay!=null && !replay.isBlank()) providers.addAll(0,external);
         else if (!external.isEmpty() && external.getFirst().source()==VideoProvider.Source.YOUTUBE) {
@@ -269,7 +276,7 @@ public class VideoSuggestions {
             Map<String,String> provenance,List<VideoSelection.Pick> shown,Set<String> seen,TikTokIndexProvider indexed) {
         var rows=new ArrayList<VideoSelection.Metadata>();
         var batches=new LinkedHashMap<String,List<VideoProvider.Clip>>();
-        boolean searxng = !searxngUrl.isBlank();
+        boolean searxng = searxngConfigured();
         boolean autonomous = steadyfetch || searxng;
         String rankSource = searxng ? "searxng/" : steadyfetch ? "steadyfetch/" : "tiktok-index/";
         if (autonomous) {
@@ -277,7 +284,7 @@ public class VideoSuggestions {
                     && !phrase.contains("://")).distinct().limit(4).toList();
             if (phrases.isEmpty()) return false;
             try {
-                var batch = searxng ? new SearxngTikTokSearch(searxngUrl).searchBatch(phrases,searxngEngine)
+                var batch = searxng ? new SearxngTikTokSearch(searxngUrl()).searchBatch(phrases,searxngEngine())
                         : new SearxngTikTokSearch.Batch(phrases.size(),
                                 new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,
                                         steadyfetchDaily,steadyfetchMonthly).searchBatch(phrases));
@@ -285,7 +292,7 @@ public class VideoSuggestions {
                 var inspected=indexed.inspect(results);
                 org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
                         .info("{} #{}: запросов {}, ссылок {}, прошли проверку метаданных {}",
-                                searxng ? "SearXNG/"+searxngEngine : rankSource,news,batch.attempts(),
+                                searxng ? "SearXNG/"+searxngEngine() : rankSource,news,batch.attempts(),
                                 results.size(),inspected.size());
                 batches.put(String.join(" / ",phrases),inspected);
             } catch (IllegalStateException unavailable) {

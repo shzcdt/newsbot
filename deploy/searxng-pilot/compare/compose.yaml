@@ -7,3 +7,4 @@ services:
     volumes:
       - ./settings.yml:/etc/searxng/settings.yml:ro
     mem_limit: 512m
+    restart: unless-stopped
