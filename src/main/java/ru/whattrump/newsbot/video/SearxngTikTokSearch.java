@@ -31,10 +31,41 @@ final class SearxngTikTokSearch {
         this.http = http;
     }
 
-    List<VideoProvider.Clip> search(String phrase) {
+    record Batch(int attempts, List<VideoProvider.Clip> clips) {}
+
+    Batch searchBatch(List<String> phrases, String engine) {
+        boolean bing = "bing videos".equals(engine);
+        var selected = new LinkedHashMap<String, VideoProvider.Clip>();
+        int attempts = 0;
+        var queries = phrases.stream().map(phrase -> bing ? webPhrase(phrase) : phrase)
+                .filter(phrase -> !phrase.isBlank()).distinct().limit(bing ? 3 : 1).toList();
+        for (String phrase : queries) {
+            attempts++;
+            try {
+                for (var clip : search(phrase, engine).stream().limit(bing && queries.size() > 1 ? 4 : 10).toList()) {
+                    selected.putIfAbsent(clip.id(), clip);
+                    if (selected.size() == 10) return new Batch(attempts, List.copyOf(selected.values()));
+                }
+            } catch (IllegalStateException unavailable) {
+                if (selected.isEmpty()) throw unavailable;
+                break;
+            }
+        }
+        return new Batch(attempts, List.copyOf(selected.values()));
+    }
+
+    static String webPhrase(String phrase) {
+        return phrase.replaceAll("(?iu)(?:^|\\s)(?:русск(?:ий|ая)\\s+(?:скетч|реакция)|юмор\\s+на\\s+русском)(?=\\s|$)",
+                " прикол").strip();
+    }
+
+    List<VideoProvider.Clip> search(String phrase, String engine) {
+        if (!List.of("duckduckgo", "bing videos", "startpage").contains(engine))
+            throw new IllegalStateException("Движок SearXNG не разрешён в пилоте");
         String query = URLEncoder.encode("site:tiktok.com " + phrase, StandardCharsets.UTF_8);
         var response = http.request(endpoint.resolve("/search") + "?q=" + query
-                + "&format=json&language=ru-RU&engines=duckduckgo", null, null, null);
+                + "&format=json&language=ru-RU&engines=" + URLEncoder.encode(engine, StandardCharsets.UTF_8),
+                null, null, null);
         var clips = parse(response);
         if (clips.isEmpty() && !response.path("unresponsive_engines").isEmpty())
             throw new IllegalStateException("Движок SearXNG недоступен");

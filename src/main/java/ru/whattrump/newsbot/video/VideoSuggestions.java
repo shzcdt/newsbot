@@ -35,6 +35,7 @@ public class VideoSuggestions {
     @Value("${app.v2.tiktok-index-script:scripts/tiktok-index.py}") private String tikTokScript;
     @Value("${app.v2.tiktok-index-steadyfetch:false}") private boolean steadyfetch;
     @Value("${app.pilot.searxng-url:}") private String searxngUrl = "";
+    @Value("${app.pilot.searxng-engine:duckduckgo}") private String searxngEngine = "duckduckgo";
     private TikTokIndexProvider index() { return new TikTokIndexProvider(tikTokPython,tikTokScript); }
     @Value("${app.v2.steadyfetch-daily-microusd:0}") private long steadyfetchDaily;
     @Value("${app.v2.steadyfetch-monthly-microusd:0}") private long steadyfetchMonthly;
@@ -272,13 +273,16 @@ public class VideoSuggestions {
                     && !phrase.contains("://")).distinct().limit(4).toList();
             if (phrases.isEmpty()) return false;
             try {
-                var results=searxng ? new SearxngTikTokSearch(searxngUrl).search(phrases.getFirst())
-                        : new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,
-                                steadyfetchDaily,steadyfetchMonthly).searchBatch(phrases);
+                var batch = searxng ? new SearxngTikTokSearch(searxngUrl).searchBatch(phrases,searxngEngine)
+                        : new SearxngTikTokSearch.Batch(phrases.size(),
+                                new TikTokVideoProvider(db,http,System.getenv("APIFY_TOKEN"),news,
+                                        steadyfetchDaily,steadyfetchMonthly).searchBatch(phrases));
+                var results = batch.clips();
                 var inspected=indexed.inspect(results);
                 org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)
                         .info("{} #{}: запросов {}, ссылок {}, прошли проверку метаданных {}",
-                                rankSource,news,searxng ? 1 : phrases.size(),results.size(),inspected.size());
+                                searxng ? "SearXNG/"+searxngEngine : rankSource,news,batch.attempts(),
+                                results.size(),inspected.size());
                 batches.put(String.join(" / ",phrases),inspected);
             } catch (IllegalStateException unavailable) {
                 org.slf4j.LoggerFactory.getLogger(VideoSuggestions.class)

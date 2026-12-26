@@ -3,6 +3,9 @@ package ru.whattrump.newsbot.video;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class SearxngTikTokSearchTest {
@@ -30,13 +33,33 @@ class SearxngTikTokSearchTest {
         var search = new SearxngTikTokSearch("http://searxng:8080",new MetadataHttp() {
             @Override com.fasterxml.jackson.databind.JsonNode request(String url,String header,String credential,Object body) {
                 assertTrue(url.startsWith("http://searxng:8080/search?q=site%3Atiktok.com+"));
-                assertTrue(url.endsWith("&format=json&language=ru-RU&engines=duckduckgo"));
+                assertTrue(url.endsWith("&format=json&language=ru-RU&engines=bing+videos"));
                 assertNull(header);
                 assertNull(credential);
                 assertNull(body);
                 return blocked;
             }
         });
-        assertThrows(IllegalStateException.class, () -> search.search("снег и водитель"));
+        assertThrows(IllegalStateException.class, () -> search.searchBatch(
+                List.of("снег и водитель", "ещё один запрос"), "bing videos"));
+    }
+    @Test void bingContinuesPastEmptyResultsWithAtMostThreeDistinctPhrases() throws Exception {
+        var requests = new ArrayList<String>();
+        var empty = json.readTree("{\"results\":[]}");
+        var result = json.readTree("""
+                {"results":[{"url":"https://www.tiktok.com/@author/video/123456"}]}
+                """);
+        var search = new SearxngTikTokSearch("http://searxng:8080",new MetadataHttp() {
+            @Override com.fasterxml.jackson.databind.JsonNode request(String url,String header,String credential,Object body) {
+                requests.add(url);
+                return requests.size() > 1 ? result : empty;
+            }
+        });
+        var batch = search.searchBatch(List.of("очередь русский скетч", "очередь юмор на русском",
+                "подарки русская реакция", "баня", "новогодний рынок"), "bing videos");
+        assertEquals(3,batch.attempts());
+        assertEquals(1,batch.clips().size());
+        assertTrue(java.net.URLDecoder.decode(requests.getFirst(), java.nio.charset.StandardCharsets.UTF_8)
+                .contains("очередь прикол"));
     }
 }
