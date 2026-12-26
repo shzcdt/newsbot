@@ -74,6 +74,7 @@ public class AssociationPreview {
                     WHERE p.available<?
                     """,(rs,i)->new Profile(rs.getString(1),rs.getString(2)),before.toEpochMilli());
             boolean autonomous=videos.autonomousTikTokActive();
+            boolean bing=videos.bingVideoSearchActive();
             if (active.isEmpty() && !autonomous) return;
             var profile=active.isEmpty()
                     ? new Profile("steadyfetch-default","Короткие русскоязычные разговорные видеореакции.")
@@ -94,7 +95,7 @@ public class AssociationPreview {
                     activePatterns=new MemePatterns(bundle.get().getKey(),List.copyOf(selected));
                 }
             }
-            String revision=(autonomous ? "steadyfetch-v3/" : "")+AssociationGenerator.VERSION+"/"+activePatterns.version()+"/"+
+            String revision=(bing ? "bing-scenes-v1/" : autonomous ? "steadyfetch-v3/" : "")+AssociationGenerator.VERSION+"/"+activePatterns.version()+"/"+
                     ru.whattrump.newsbot.ranking.ShadowReplay.snapshot(news);
             var prior=db.queryForList("""
                     SELECT response FROM association_previews WHERE news_id=? AND profile=? AND prompt=?
@@ -104,7 +105,7 @@ public class AssociationPreview {
                 answer=generator.generate("news/"+news.getId()+"/"+profile.version()+"/"+revision,news.getTitle(),
                         java.util.Objects.toString(news.getText(),""),profile.version(),profile.body(),activePatterns.version(),activePatterns.descriptions(),java.util.stream.Stream.concat(examples.stream(),
                                 editorial.historicalStyle(news.getTitle(),news.getText(),before).stream()
-                                .map(t->"Публичный пример стиля без редакторской оценки: "+t)).toList(),budget,autonomous);
+                                .map(t->"Публичный пример стиля без редакторской оценки: "+t)).toList(),budget,autonomous,bing);
                 db.update("""
                         INSERT INTO association_previews(news_id,profile,prompt,response)
                         VALUES(?,?,?,?) ON CONFLICT DO NOTHING

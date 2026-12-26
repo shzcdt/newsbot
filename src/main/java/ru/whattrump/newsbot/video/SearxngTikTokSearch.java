@@ -38,11 +38,11 @@ final class SearxngTikTokSearch {
         var selected = new LinkedHashMap<String, VideoProvider.Clip>();
         int attempts = 0;
         var queries = phrases.stream().map(phrase -> bing ? webPhrase(phrase) : phrase)
-                .filter(phrase -> !phrase.isBlank()).distinct().limit(bing ? 3 : 1).toList();
+                .filter(phrase -> !phrase.isBlank()).distinct().limit(bing ? 4 : 1).toList();
         for (String phrase : queries) {
             attempts++;
             try {
-                for (var clip : search(phrase, engine).stream().limit(bing && queries.size() > 1 ? 4 : 10).toList()) {
+                for (var clip : search(phrase, engine).stream().limit(bing && queries.size() > 1 ? 3 : 10).toList()) {
                     selected.putIfAbsent(clip.id(), clip);
                     if (selected.size() == 10) return new Batch(attempts, List.copyOf(selected.values()));
                 }
@@ -55,8 +55,8 @@ final class SearxngTikTokSearch {
     }
 
     static String webPhrase(String phrase) {
-        return phrase.replaceAll("(?iu)(?:^|\\s)(?:русск(?:ий|ая)\\s+(?:скетч|реакция)|юмор\\s+на\\s+русском)(?=\\s|$)",
-                " прикол").strip();
+        return phrase.replaceAll("(?iu)русск(?:ий|ая) (скетч|реакция)", "$1")
+                .replaceAll("(?iu)юмор на русском", "юмор").strip();
     }
 
     List<VideoProvider.Clip> search(String phrase, String engine) {

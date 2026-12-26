@@ -57,7 +57,9 @@ def metadata(url):
             with downloader.urlopen(info['subtitles'][lang][-1]['url']) as response:
                 raw = response.read(64_000).decode()
         lines = (re.sub('<[^>]+>', '', line).strip() for line in raw.splitlines() if '-->' not in line)
-        speech = ' '.join(dict.fromkeys(line for line in lines if re.search('[а-яА-ЯёЁ]', line)))[:550]
+        speech = ' '.join(dict.fromkeys(line for line in lines if re.search('[а-яА-ЯёЁ]', line)))
+        if len(speech) > 550:
+            speech = speech[:260].rsplit(' ', 1)[0] + ' … ' + speech[-280:].split(' ', 1)[-1]
         if len(re.findall('[а-яА-ЯёЁ]', speech)) >= 10:
             return dict(url=url, seconds=seconds, speech=speech, downloadEnabled=True)
     except Exception:

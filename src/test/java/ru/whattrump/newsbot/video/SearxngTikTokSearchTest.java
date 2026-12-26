@@ -43,7 +43,7 @@ class SearxngTikTokSearchTest {
         assertThrows(IllegalStateException.class, () -> search.searchBatch(
                 List.of("снег и водитель", "ещё один запрос"), "bing videos"));
     }
-    @Test void bingContinuesPastEmptyResultsWithAtMostThreeDistinctPhrases() throws Exception {
+    @Test void bingContinuesPastEmptyResultsWithAtMostFourDistinctPhrases() throws Exception {
         var requests = new ArrayList<String>();
         var empty = json.readTree("{\"results\":[]}");
         var result = json.readTree("""
@@ -55,11 +55,11 @@ class SearxngTikTokSearchTest {
                 return requests.size() > 1 ? result : empty;
             }
         });
-        var batch = search.searchBatch(List.of("очередь русский скетч", "очередь юмор на русском",
+        var batch = search.searchBatch(List.of("очередь русский скетч", "очередь скетч",
                 "подарки русская реакция", "баня", "новогодний рынок"), "bing videos");
-        assertEquals(3,batch.attempts());
+        assertEquals(4,batch.attempts());
         assertEquals(1,batch.clips().size());
         assertTrue(java.net.URLDecoder.decode(requests.getFirst(), java.nio.charset.StandardCharsets.UTF_8)
-                .contains("очередь прикол"));
+                .contains("очередь скетч"));
     }
 }

@@ -49,6 +49,10 @@ public class VideoSuggestions {
                 && (settings.pilot() ? settings.validPilot() : "admin".equals(settings.publishMode()));
     }
 
+    public boolean bingVideoSearchActive() {
+        return !searxngUrl.isBlank() && "bing videos".equals(searxngEngine) && autonomousTikTokActive();
+    }
+
     private boolean indexActive() {
         return steadyfetch || !searxngUrl.isBlank() ? autonomousTikTokActive() : tikTokIndex && settings.validPilot() && semantic!=null;
     }
@@ -478,10 +482,10 @@ public class VideoSuggestions {
         if (autonomousRank(source)) {
             caption=caption.substring(caption.indexOf(' ')+1);
             int metadata=caption.indexOf(" | caption=");
-            if (metadata>=0 && metadata>300)
-                caption=caption.substring(0,300)+caption.substring(metadata);
+            if (metadata>=0 && metadata>550)
+                caption=caption.substring(0,280)+" … "+caption.substring(metadata-250);
         }
-        int limit=autonomousRank(source) ? 650 : 450;
+        int limit=source.equals("searxng/") ? 790 : autonomousRank(source) ? 650 : 450;
         return caption.substring(0,Math.min(limit,caption.length()));
     }
 
