@@ -458,7 +458,8 @@ public class VideoSuggestions {
         }
         double confidenceFloor=confidenceFloor(source);
         return rows.stream().filter(m->ratings.containsKey(m.key())
-                        && ratings.get(m.key()).confidence()>=confidenceFloor)
+                        && ratings.get(m.key()).confidence()>=confidenceFloor
+                        && (!source.equals("searxng/") || ratings.get(m.key()).scores().getOrDefault("humor",0)>=50))
                 .map(m->new VideoSelection.Pick(m.source(),m.clip(),policy.hundredths(ratings.get(m.key()).scores())))
                 .filter(p->p.score()>=policy.threshold()*100)
                 .sorted(Comparator.comparingInt(VideoSelection.Pick::score).reversed()).toList();

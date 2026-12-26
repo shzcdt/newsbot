@@ -32,4 +32,13 @@ class BatchVideoRankerTest {
         assertThrows(IllegalArgumentException.class,()->BatchVideoRanker.validate(answer("wrong",false,"очередь"),clips,policy));
         assertThrows(IllegalArgumentException.class,()->BatchVideoRanker.validate("{\"items\":[]}",clips,policy));
     }
+    @Test void searxngFiltersCommercialClipsBeforeCallingFlash() {
+        String promo = "Речь: 50 гривен пачка стоит оптом, доставка по городу. | caption=Пакеты от производителя";
+        assertTrue(BatchVideoRanker.isCommercial(promo));
+        assertTrue(BatchVideoRanker.isCommercial("Речь: Доставка по городу. Стоимость пачки 50 гривен."));
+        assertFalse(BatchVideoRanker.isCommercial("Речь: увидел цену и решил подарить открытку."));
+        var ranker = new BatchVideoRanker(null,null);
+        assertTrue(ranker.rank("searxng/news/1","ярмарка",List.of(
+                new BatchVideoRanker.Candidate("x",promo,42,null)),Policies.VIDEO1,null).isEmpty());
+    }
 }

@@ -31,6 +31,17 @@ public class BatchVideoRanker {
             текстовых свидетельств для такой оценки, а не вероятность точного совпадения с новостью.
             Reject используй для нерелевантной сводки, рекламы, отсутствия рабочей аналогии или неуместного материала.
             """;
+    private static final String SEARXNG_GUIDE = """
+            Отклоняй обзор товара, прайс, предложение о доставке и другой материал, цель которого —
+            продажа, даже если его тема совпадает с запросом. Фрагмент с ценами сам по себе не доказывает
+            наличие шутки. Для пригодного ролика цитата должна подтверждать конкретный комический момент.
+            """;
+    private static final java.util.regex.Pattern PROMO_MARKER = java.util.regex.Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{N}])(?:erid|промокод\\p{L}*|от производителя|заказать в директ)(?![\\p{L}\\p{N}])");
+    private static final java.util.regex.Pattern SALE_MARKER = java.util.regex.Pattern.compile(
+            "(?iu)достав(?:ка|ля\\p{L}*)|оптом|купить|под заказ");
+    private static final java.util.regex.Pattern PRICE_MARKER = java.util.regex.Pattern.compile(
+            "(?iu)цен[аы]|сто(?:ит|имость)|рубл|гривен|₽");
     public record Candidate(String id,String caption,int seconds,Long views) {}
     public record Item(String id,Map<String,Integer> scores,int confidence,boolean reject,String evidence) {}
     public record Answer(List<Item> items) {}
@@ -44,6 +55,8 @@ public class BatchVideoRanker {
 
     public Map<String,VideoSelection.Rating> rank(String operation,String association,List<Candidate> clips,
                                                   Policies.Policy policy,BudgetLedger budget) {
+        boolean searxng=operation.startsWith("searxng/");
+        if (searxng) clips=clips.stream().filter(clip -> !isCommercial(clip.caption())).toList();
         if (clips.isEmpty()) return Map.of();
         if (clips.size()>12) throw new IllegalArgumentException("Лимит кандидатов");
         var criteria=new TreeSet<>(policy.weights().keySet());
@@ -54,8 +67,14 @@ public class BatchVideoRanker {
         criteria.forEach(key->example.put(key,50));
         String system=SYSTEM.formatted(json.valueToTree(example).toString());
         boolean tiktok=operation.startsWith("steadyfetch/");
-        if (tiktok) system+="\n"+TIKTOK_GUIDE;
-        return validate(client.structured(VERSION+"/"+operation,system,payload,budget,1800),clips,policy);
+        if (tiktok || searxng) system+="\n"+TIKTOK_GUIDE;
+        if (searxng) system+="\n"+SEARXNG_GUIDE;
+        return validate(client.structured(VERSION+(searxng ? "/searxng-guide-v2" : "")+"/"+operation,system,payload,budget,1800),clips,policy);
+    }
+
+    static boolean isCommercial(String caption) {
+        return PROMO_MARKER.matcher(caption).find()
+                || (SALE_MARKER.matcher(caption).find() && PRICE_MARKER.matcher(caption).find());
     }
 
     static Map<String,VideoSelection.Rating> validate(String body,List<Candidate> clips,Policies.Policy policy) {
